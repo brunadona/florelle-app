@@ -182,6 +182,9 @@ Campos do JSON (inclua todos, use null ou "" quando não encontrado):
 - "telefone": número de telefone da noiva no formato "(00) 00000-0000" (string | null)
 - "dataCasamento": data do casamento em YYYY-MM-DD — se só mês/dia sem ano, use o ano mais próximo futuro (string | null)
 - "cpf": CPF somente números, 11 dígitos (string — vazio se não houver)
+- "rg": RG da noiva exatamente como informado (string — vazio se não houver)
+- "dataNascimento": data de nascimento da noiva em YYYY-MM-DD (string — vazio se não houver)
+- "email": e-mail da noiva em minúsculas (string — vazio se não houver)
 - "cep": CEP somente números, 8 dígitos (string — vazio se não houver)
 - "cidade": cidade e estado no formato "Cidade/UF" (string — vazio se não houver)
 - "endereco": endereço completo sem repetir a cidade (string — vazio se não houver)
@@ -218,7 +221,7 @@ Retorne apenas o JSON.`;
         },
         body: JSON.stringify({
           model: 'claude-haiku-4-5-20251001',
-          max_tokens: 900,
+          max_tokens: 1200,
           messages: [{ role: 'user', content }],
         }),
       });

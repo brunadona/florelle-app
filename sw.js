@@ -1,4 +1,4 @@
-// 20260814180000
+// 20261130130000
 self.addEventListener("install", e => { self.skipWaiting(); });
 self.addEventListener("activate", e => {
   e.waitUntil(

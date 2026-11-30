@@ -1107,6 +1107,7 @@ body{display:flex;flex-direction:column;overflow:hidden}
       </div>
       <div class="frow">
         <div class="fg"><label class="fl">Cidade/UF</label><input id="m-cidade" type="text" class="fi" placeholder="Ex: Cascavel/PR"></div>
+        <div class="fg"><label class="fl">Data de nascimento</label><input id="m-nasc" type="date" class="fi"></div>
       </div>
       <div class="frow">
         <div class="fg"><label class="fl">CEP</label><input id="m-cep" type="text" class="fi" placeholder="00000-000" oninput="cepChg()"></div>
@@ -2053,6 +2054,7 @@ function fillForm(b){
   sv2('m-rg',         b.rg||'');
   sv2('m-tel',        b.telefone||'');
   sv2('m-email',      b.email||'');
+  sv2('m-nasc',       b.dataNascimento||'');
   sv2('m-cidade',     b.cidade||'');
   sv2('m-cep',        b.cep||'');
   sv2('m-flores',     b.floresUtilizadas||'');
@@ -2443,6 +2445,7 @@ async function saveModal(){
     rg:             gv('m-rg').trim(),
     telefone:       gv('m-tel').trim(),
     email:          gv('m-email').trim(),
+    dataNascimento: gv('m-nasc'),
     cidade:         gv('m-cidade').trim(),
     cep:            gv('m-cep').trim(),
     floresUtilizadas: gv('m-flores').trim(),
@@ -6207,6 +6210,70 @@ function waSetStatus(type,msg){
   el.classList.remove('hidden');
 }
 
+/* ── LEITOR LOCAL DA FICHA "DADOS PARA CADASTRO" ──
+   A IA só devolvia nome/telefone/CPF/CEP/endereço. RG, e-mail e nascimento ficavam de fora.
+   Aqui lê direto os rótulos da ficha (Nome completo:, CPF:, RG:...) e completa o que a IA não trouxe. */
+function waParseCadastro(t){
+  const out={};
+  if(!t)return out;
+  const lines=t.split(/\r?\n/).map(l=>l
+    .replace(/^[‎‏‪-‮]+/,'')
+    // tira o prefixo do export do WhatsApp: "[30/11/2026 12:00] Nome: " ou "30/11/2026 12:00 - Nome: "
+    .replace(/^\[?\d{1,2}\/\d{1,2}\/\d{2,4}[,\s]+\d{1,2}:\d{2}(?::\d{2})?(?:\s?[AaPp][Mm])?\]?\s*(?:-\s*)?[^:\n]{1,60}:\s?/,''));
+  const get=src=>{
+    const re=new RegExp('^[\\s>*_~•\\-]*(?:'+src+')[\\s*_~]*:[\\s*_~]*(.*?)[\\s*_~]*$','i');
+    for(const l of lines){const m=l.match(re);if(m&&m[1].trim())return m[1].trim();}
+    return '';
+  };
+  const nome=get('nome(?:\\s+completo|\\s+da\\s+noiva)?');
+  if(nome)out.nome=nome;
+
+  const nasc=get('data\\s+de\\s+nascimento|data\\s+nasc\\.?|nascimento');
+  const mn=nasc.match(/(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})/);
+  if(mn)out.dataNascimento=mn[3]+'-'+mn[2].padStart(2,'0')+'-'+mn[1].padStart(2,'0');
+
+  const cpf=get('cpf').replace(/\D/g,'');
+  if(cpf.length===11)out.cpf=cpf;
+
+  const rg=get('rg|identidade|registro\\s+geral');
+  if(rg)out.rg=rg;
+
+  let tel=get('telefone(?:\\s*\\/\\s*whatsapp)?|whatsapp|celular|tel\\.?').replace(/\D/g,'');
+  if(tel.length>=12&&tel.startsWith('55'))tel=tel.slice(2);
+  if(tel.length===11)out.telefone='('+tel.slice(0,2)+') '+tel.slice(2,7)+'-'+tel.slice(7);
+  else if(tel.length===10)out.telefone='('+tel.slice(0,2)+') '+tel.slice(2,6)+'-'+tel.slice(6);
+
+  const email=get('e-?mail').replace(/\s+/g,'').toLowerCase();
+  if(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))out.email=email;
+
+  let addr=get('endere[cç]o(?:\\s+completo)?(?:\\s*\\/\\s*cep)?|endere[cç]o\\s+e\\s+cep');
+  let cep=get('cep').replace(/\D/g,'');
+  if(addr){
+    const cepRe=/(\d{2}\.?\d{3}-?\d{3})/;
+    let mc=addr.match(new RegExp('cep[:\\s]*'+cepRe.source,'i'));
+    if(!mc)mc=addr.match(new RegExp('(?:^|[\\s,;(\\-])'+cepRe.source+'\\s*\\)?\\s*$'));
+    if(mc){
+      if(cep.length!==8)cep=mc[1].replace(/\D/g,'');
+      addr=addr.replace(mc[0],' ');
+    }
+    addr=addr.replace(/\bcep\b[:\s]*/ig,' ');
+    const UFS='AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' ');
+    const mu=addr.match(/[\s,\-\/]+([A-Z]{2})[\s,.\-]*$/);
+    if(mu&&UFS.includes(mu[1]))addr=addr.slice(0,mu.index);
+    addr=addr.replace(/[\s,;\-\/]+$/,'').replace(/\s{2,}/g,' ').trim();
+    if(addr)out.endereco=addr;
+  }
+  if(cep.length===8)out.cep=cep;
+  return out;
+}
+// Ficha manda nos campos exatos; a IA continua dona do resto (produto, pagamento, anotações...)
+function waMergeCadastro(ai,loc){
+  const p={...(ai||{})};
+  ['nome','dataNascimento','cpf','rg','cep','telefone','email'].forEach(k=>{if(loc[k])p[k]=loc[k];});
+  if(!p.endereco&&loc.endereco)p.endereco=loc.endereco;
+  return p;
+}
+
 async function waAnalyze(){
   const text=(gv('wa-txt')||'').trim();
 
@@ -6222,6 +6289,9 @@ async function waAnalyze(){
     const body={};
     if(text)body.text=text;
     if(_waImages.length)body.images=_waImages.map(({mediaType,data})=>({mediaType,data}));
+    const _local=waParseCadastro(text);
+    let parsed,_aiFalhou='';
+    try{
     const resp=await fetch('https://florelle.brunadonaa.workers.dev/analyze-wa',{
       method:'POST',
       headers:_wkHeaders({'Content-Type':'application/json'}),
@@ -6238,13 +6308,18 @@ async function waAnalyze(){
     if(data.error)throw new Error(data.error);
     const raw=(data.raw||'').trim();
 
-    let parsed;
     try{
       const m=raw.match(/\{[\s\S]*\}/);
       parsed=JSON.parse(m?m[0]:raw);
     }catch{
       throw new Error('A IA retornou um formato inesperado. Tente novamente.');
     }
+    }catch(aiErr){
+      // IA fora do ar: se a ficha trouxe os dados, segue só com eles em vez de perder tudo
+      if(!(_local.nome||_local.cpf))throw aiErr;
+      parsed={};_aiFalhou=aiErr.message;
+    }
+    parsed=waMergeCadastro(parsed,_local);
 
     const _capturedWaImages=_waImages.slice(); // guarda antes do closeWaImport() limpar
     closeWaImport();
@@ -6269,6 +6344,9 @@ async function waAnalyze(){
       ov('telefone',       parsed.telefone);
       ov('cpf',            parsed.cpf);
       ov('cep',            parsed.cep);
+      ov('rg',             parsed.rg);
+      ov('email',          parsed.email);
+      ov('dataNascimento', parsed.dataNascimento);
       ov('dataCasamento',  parsed.dataCasamento);
       ov('cidade',         parsed.cidade);
       ov('endereco',       parsed.endereco);
@@ -6297,6 +6375,9 @@ async function waAnalyze(){
         telefone:       parsed.telefone||'',
         cpf:            parsed.cpf||'',
         cep:            parsed.cep||'',
+        rg:             parsed.rg||'',
+        email:          parsed.email||'',
+        dataNascimento: parsed.dataNascimento||'',
         dataCasamento:  parsed.dataCasamento||'',
         cidade:         parsed.cidade||'',
         endereco:       parsed.endereco||'',
@@ -6315,6 +6396,7 @@ async function waAnalyze(){
       if(g('bdup'))g('bdup').classList.add('hidden');
     }
     g('ov').classList.remove('hidden');
+    if(_aiFalhou)_showCalToast('IA indisponível agora: preenchi só com os dados da ficha ('+_aiFalhou+')');
     cepChg(); // a IA chuta a cidade a partir do CEP — a cidade certa vem do CEP
     // Só sobe as imagens pro Drive depois que a noiva for salva (saveModal chama isso) — antes disso
     // não existe um id estável pra anexar, e subir na hora corria risco de perder o anexo se ela
