@@ -4561,6 +4561,14 @@ function calcCustoPecas(pecas,redomaOverride){
 }
 
 /* ── INVENTORY HELPERS ───────────────────────── */
+// Só entra em compra/pendência o que já está na produção (secagem, montagem) ou o fechado
+// com casamento/buquê até o fim deste mês. Pedidos dos meses seguintes ficam de fora.
+function _contaParaCompra(b){
+  if(b.etapa==='secagem'||b.etapa==='montagem')return true;
+  if(b.etapa!=='reserva'&&b.etapa!=='contratoAssinado')return false;
+  const ate=[b.dataCasamento,b.dataBuque].filter(Boolean).sort().pop()||''; // a mais tarde das duas
+  return ate.slice(0,7)<=today().slice(0,7);
+}
 // Retorna quantas noivas ativas precisam de um item (considerando produto)
 function _invNoivasQueUsam(item){
   const etapa=item.etapaConsumo||'montagem';
@@ -4571,7 +4579,7 @@ function _invNoivasQueUsam(item){
   const etapas=etapa==='embalagem'
     ?['secagem','montagem','embalado']
     :['secagem','montagem'];
-  let ativas=DATA.filter(b=>etapas.includes(b.etapa));
+  let ativas=DATA.filter(b=>etapas.includes(b.etapa)||_contaParaCompra(b));
   // Embalagem já "em mãos" foi descontada do qtdAtual — não conta como necessidade
   if(etapa==='embalagem') ativas=ativas.filter(b=>(b.statusEmbalagem||'naoEncomendada')!=='emMaos');
   // Soma quantas vezes cada noiva usa esse item — não só quantas noivas (um combo "Múltiplos"
@@ -5327,9 +5335,8 @@ function renderFinancial(){
 function renderMaterial(){
   const body=g('mat-bdy');if(!body)return;body.innerHTML='';
   const ativas=DATA.filter(b=>b.etapa!=='cancelado'&&b.etapa!=='entregue');
-  const _casPassou=b=>!b.dataCasamento||b.dataCasamento<=today()||!!b.dataBuque;
-  const semRedoma=ativas.filter(b=>_casPassou(b)&&(b.redomaStatus||(b.redomaPedida==='sim'?'emMaos':'naoEncomendada'))==='naoEncomendada');
-  const semEmb=ativas.filter(b=>_casPassou(b)&&b.embPedida==='nao');
+  const semRedoma=ativas.filter(b=>_contaParaCompra(b)&&(b.redomaStatus||(b.redomaPedida==='sim'?'emMaos':'naoEncomendada'))==='naoEncomendada');
+  const semEmb=ativas.filter(b=>_contaParaCompra(b)&&(b.statusEmbalagem||'naoEncomendada')==='naoEncomendada');
   const silVenc=ativas.filter(b=>b.dataSilica&&addDays(b.dataSilica,30)<today()&&b.etapa==='secagem');
   const total=semRedoma.length+semEmb.length+silVenc.length;
   const ct=g('mat-ct');if(ct){ct.textContent=total||'✓';ct.classList.toggle('al',total>0);}
