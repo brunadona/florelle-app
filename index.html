@@ -1503,8 +1503,8 @@ const PLABEL={quadro25x30:'Quadro 25×30 (acrílico)',quadro32x42:'Quadro 32×42
 // porque o portfólio vende cada peça por dois preços diferentes conforme a forma de pagamento:
 // PRECO_SUGERIDO = à vista ou 3x no pix (mesmo valor pros dois); PRECO_SUGERIDO_PARC = parcelado
 // em até 6x sem juros (no cartão). updateCustoBuque() escolhe qual usar pela forma de pagamento.
-const PRECO_SUGERIDO={quadro25x30:'1.580,00',quadro32x42:'1.780,00',quadroMadeira37x40:'1.680,00',quadroMadeira40x60:'1.780,00',quadroMadeira50x70:'1.980,00',cupulaM:'1.480,00',cupulaMini:'780,00',quadroSobMedida:'',multiplos:''};
-const PRECO_SUGERIDO_PARC={quadro25x30:'1.760,00',quadro32x42:'1.982,00',quadroMadeira37x40:'1.871,00',quadroMadeira40x60:'1.982,00',quadroMadeira50x70:'2.205,00',cupulaM:'1.650,00',cupulaMini:'875,00',quadroSobMedida:'',multiplos:''};
+const PRECO_SUGERIDO={quadro25x30:'1.790,00',quadro32x42:'1.990,00',quadroMadeira37x40:'1.680,00',quadroMadeira40x60:'1.990,00',quadroMadeira50x70:'2.190,00',cupulaM:'1.690,00',cupulaMini:'780,00',quadroSobMedida:'',multiplos:''};
+const PRECO_SUGERIDO_PARC={quadro25x30:'1.994,00',quadro32x42:'2.217,00',quadroMadeira37x40:'1.871,00',quadroMadeira40x60:'2.217,00',quadroMadeira50x70:'2.440,00',cupulaM:'1.883,00',cupulaMini:'875,00',quadroSobMedida:'',multiplos:''};
 const PRECO_PECA_ADICIONAL=50;
 const PAGLABEL={pixAVista:'Pix à vista',pix3x:'Pix parcelado',cartao:'Cartão'};
 const EMBLABEL={naoEncomendada:'À encomendar',encomendada:'Encomendada',emMaos:'Em mãos'};
@@ -2307,10 +2307,12 @@ function _produtosDaNoiva(b){
 // moldura, isopor): 1x por PEÇA que usa esse item (3 cúpulas = 3 redomas). Item comum (cola,
 // verniz, inseticida...): 1x por peça — um pedido de 2 peças gasta o dobro de acabamento.
 // Exceção: Sílica seca as peças do pedido no mesmo lote, então conta 1x sempre (não por peça).
+const ITENS_MEIO_NA_MINI=['Sílica','Verniz','Junco']; // a mini cúpula gasta metade desses
 function _qtdUsosItem(item,produtos){
   if(item.porProduto)return produtos.filter(p=>item.porProduto.includes(p)).length;
-  if(item.nome==='Sílica')return produtos.length?1:0;
-  return produtos.length;
+  const meio=ITENS_MEIO_NA_MINI.includes(item.nome);
+  if(item.nome==='Sílica')return !produtos.length?0:(produtos.every(p=>p==='cupulaMini')?0.5:1);
+  return produtos.reduce((n,p)=>n+(meio&&p==='cupulaMini'?0.5:1),0);
 }
 
 // Texto do "Modelo contratado" no contrato. Pedido de várias peças lista cada uma com a
@@ -4305,23 +4307,25 @@ const INV_DEFAULT=[
   //               'montagem' = noivas em secagem/montagem ainda vão usar
   //               'embalagem' = noivas em secagem/montagem/embalado ainda vão usar
   // CONSUMÍVEIS (todos os produtos) — qtdCompra/precoCompra = unidade de venda
-  {nome:'Sílica',           qtdAtual:24,  unidade:'kg',   precoUnit:37.67, consumo:2.6667,qtdCompra:12,  precoCompra:452,  comprarAntes:true,  porProduto:null, etapaConsumo:'secagem',   linkCompra:''}, // reaproveitada 3x (30 dias cada) antes de trocar: 8kg / 3
-  {nome:'Plástico filme',   qtdAtual:300, unidade:'m',    precoUnit:0.20,  consumo:24,  qtdCompra:300, precoCompra:60,   comprarAntes:true,  porProduto:null, etapaConsumo:'secagem',   linkCompra:''},
+  {nome:'Sílica',           qtdAtual:24,  unidade:'kg',   precoUnit:37.67, consumo:4,     qtdCompra:12,  precoCompra:452,  comprarAntes:true,  porProduto:null, etapaConsumo:'secagem',   linkCompra:''}, // 12kg por buquê, até 3 usos sem reativar = 4kg
+  {nome:'Plástico filme',   qtdAtual:300, unidade:'m',    precoUnit:0.1933,consumo:24,    qtdCompra:300, precoCompra:57.99,comprarAntes:true,  porProduto:null, etapaConsumo:'secagem',   linkCompra:''},
   {nome:'Cola acrílica',    qtdAtual:250, unidade:'ml',   precoUnit:0.30,  consumo:3,   qtdCompra:250, precoCompra:75,   comprarAntes:false, porProduto:null, etapaConsumo:'montagem',  linkCompra:''},
   {nome:'Papel kraft',      qtdAtual:95,  unidade:'m',    precoUnit:0.80,  consumo:3,   qtdCompra:100, precoCompra:80,   comprarAntes:false, porProduto:null, etapaConsumo:'montagem',  linkCompra:''},
-  {nome:'Foto instax',      qtdAtual:7,   unidade:'foto', precoUnit:7.00,  consumo:1,   qtdCompra:10,  precoCompra:70,   comprarAntes:false, porProduto:null, etapaConsumo:'montagem',  linkCompra:''},
-  {nome:'Verniz',           qtdAtual:600, unidade:'ml',   precoUnit:0.333, consumo:100, qtdCompra:300, precoCompra:100,  comprarAntes:false, porProduto:null, etapaConsumo:'montagem',  linkCompra:''},
-  {nome:'Junco',            qtdAtual:3,   unidade:'maço', precoUnit:34.00, consumo:1,   qtdCompra:1,   precoCompra:34,   comprarAntes:false, porProduto:null, etapaConsumo:'montagem',  linkCompra:'https://shopee.com.br/Kit-Hastes-Junco-Para-Buqu%C3%AA-Desidratado-Junco-Artesanal-16cm-X-12cm-i.1173738155.58260587892?extraParams=%7B%22display_model_id%22%3A189189369930%2C%22model_selection_logic%22%3A3%7D'},
+  {nome:'Foto instax',      qtdAtual:7,   unidade:'foto', precoUnit:5.95,  consumo:1,     qtdCompra:20,  precoCompra:119,  comprarAntes:false, porProduto:null, etapaConsumo:'montagem',  linkCompra:''},
+  {nome:'Verniz',           qtdAtual:600, unidade:'ml',   precoUnit:0.20,  consumo:100,   qtdCompra:300, precoCompra:60,   comprarAntes:false, porProduto:null, etapaConsumo:'montagem',  linkCompra:''},
+  {nome:'Junco',            qtdAtual:3,   unidade:'maço', precoUnit:40.00, consumo:1,   qtdCompra:1,   precoCompra:40,   comprarAntes:false, porProduto:null, etapaConsumo:'montagem',  linkCompra:'https://shopee.com.br/Kit-Hastes-Junco-Para-Buqu%C3%AA-Desidratado-Junco-Artesanal-16cm-X-12cm-i.1173738155.58260587892?extraParams=%7B%22display_model_id%22%3A189189369930%2C%22model_selection_logic%22%3A3%7D'},
   {nome:'Bastão cola quente',qtdAtual:50, unidade:'un',   precoUnit:0.08,  consumo:10,  qtdCompra:500, precoCompra:40,   comprarAntes:false, porProduto:null, etapaConsumo:'montagem',  linkCompra:''},
-  {nome:'Tag',              qtdAtual:12,  unidade:'un',   precoUnit:1.00,  consumo:1,   qtdCompra:null,precoCompra:null, comprarAntes:false, porProduto:null, etapaConsumo:'montagem',  linkCompra:'https://shopee.com.br/Tag-Personalizada-Nome-Acr%C3%ADlico-Espelhado-Etiqueta-Decorativa-Aplique-Redondo-4CM-i.1173738155.22293754539?extraParams=%7B%22display_model_id%22%3A119722812121%2C%22model_selection_logic%22%3A3%7D'},
+  {nome:'Tag',              qtdAtual:12,  unidade:'un',   precoUnit:4.40,  consumo:1,   qtdCompra:50,  precoCompra:219.97, comprarAntes:false, porProduto:null, etapaConsumo:'montagem',  linkCompra:'https://shopee.com.br/Tag-Personalizada-Nome-Acr%C3%ADlico-Espelhado-Etiqueta-Decorativa-Aplique-Redondo-4CM-i.1173738155.22293754539?extraParams=%7B%22display_model_id%22%3A119722812121%2C%22model_selection_logic%22%3A3%7D'},
   {nome:'Papelaria',        qtdAtual:8,   unidade:'un',   precoUnit:10.00, consumo:1,   qtdCompra:null,precoCompra:null, comprarAntes:false, porProduto:null, etapaConsumo:'montagem',  linkCompra:''},
   {nome:'Inseticida',       qtdAtual:1,   unidade:'un',   precoUnit:5.00,  consumo:1,   qtdCompra:6,   precoCompra:30,   comprarAntes:false, porProduto:null, etapaConsumo:'montagem',  linkCompra:''}, // frasco 30,00 rende 6 buquês (1 aplicação cada)
+  {nome:'Conservante',      qtdAtual:1000,unidade:'ml',   precoUnit:0.07,  consumo:30,    qtdCompra:1000,precoCompra:70,   comprarAntes:false, porProduto:null, etapaConsumo:'montagem',  linkCompra:''},
+  {nome:'Envelope',         qtdAtual:50,  unidade:'un',   precoUnit:4.416, consumo:1,     qtdCompra:50,  precoCompra:220.80,comprarAntes:false,porProduto:null, etapaConsumo:'montagem',  linkCompra:''},
   // DEPENDENTES DO PRODUTO
   {nome:'Redoma 32×42',     qtdAtual:0,   unidade:'un',   precoUnit:410.00,consumo:1,   qtdCompra:1,   precoCompra:410,  comprarAntes:false, porPedido:true, porProduto:['quadro32x42'],                             etapaConsumo:'montagem',  linkCompra:'https://shopee.com.br/Moldura-P-Buqu%C3%AA-Eternizado-Inclinada-Acr%C3%ADlico-Transparante-e-Fundo-Borda-Espalho-Prata-43x33x12-cm-cm-i.1173738155.19999605793?extraParams=%7B%22display_model_id%22%3A149547184988%2C%22model_selection_logic%22%3A3%7D'},
   {nome:'Redoma 25×30',     qtdAtual:0,   unidade:'un',   precoUnit:300.00,consumo:1,   qtdCompra:1,   precoCompra:300,  comprarAntes:false, porPedido:true, porProduto:['quadro25x30'],                             etapaConsumo:'montagem',  linkCompra:'https://shopee.com.br/Moldura-Acr%C3%ADlico-Buqu%C3%AA-Eternizado-Tam-24x34x13-i.1173738155.19899311665?extraParams=%7B%22display_model_id%22%3A209176646629%2C%22model_selection_logic%22%3A3%7D'},
   {nome:'Cúpula 18×30',     qtdAtual:0,   unidade:'un',   precoUnit:150.00,consumo:1,   qtdCompra:1,   precoCompra:150,  comprarAntes:false, porPedido:true, porProduto:['cupulaM'],                       etapaConsumo:'montagem',  linkCompra:''},
   {nome:'Redoma mini cúpula',qtdAtual:0,  unidade:'un',   precoUnit:100.00,consumo:1,   qtdCompra:1,   precoCompra:100,  comprarAntes:false, porPedido:true, porProduto:['cupulaMini'],                   etapaConsumo:'montagem',  linkCompra:''},
-  {nome:'Bola isopor 75',   qtdAtual:5,   unidade:'un',   precoUnit:5.00,  consumo:1,   qtdCompra:1,   precoCompra:5,    comprarAntes:false, porPedido:false,porProduto:['cupulaM','cupulaMini'],                       etapaConsumo:'montagem',  linkCompra:''},
+  {nome:'Bola isopor 75',   qtdAtual:5,   unidade:'un',   precoUnit:4.20,  consumo:1,   qtdCompra:10,  precoCompra:41.99,    comprarAntes:false, porPedido:false,porProduto:['cupulaM','cupulaMini'],                       etapaConsumo:'montagem',  linkCompra:''},
   {nome:'Bola isopor 100',  qtdAtual:5,   unidade:'un',   precoUnit:5.00,  consumo:1,   qtdCompra:1,   precoCompra:5,    comprarAntes:false, porPedido:false,porProduto:['quadro25x30','quadro32x42','quadroSobMedida','quadroMadeira37x40','quadroMadeira40x60','quadroMadeira50x70'],etapaConsumo:'montagem',  linkCompra:''},
   {nome:'Embalagem cúpula', qtdAtual:2,   unidade:'un',   precoUnit:80.00, consumo:1,   qtdCompra:1,   precoCompra:80,   comprarAntes:true,  porPedido:false,porProduto:['cupulaM','cupulaMini'],                       etapaConsumo:'embalagem', linkCompra:''},
   {nome:'Embalagem quadro', qtdAtual:1,   unidade:'un',   precoUnit:80.00, consumo:1,   qtdCompra:1,   precoCompra:80,   comprarAntes:true,  porPedido:false,porProduto:['quadro25x30','quadro32x42','quadroSobMedida','quadroMadeira37x40','quadroMadeira40x60','quadroMadeira50x70'],etapaConsumo:'embalagem', linkCompra:''},
@@ -4449,6 +4453,25 @@ function loadInv(){
           INV.forEach(item=>{if(custosV8[item.nome])Object.assign(item,custosV8[item.nome]);});
           localStorage.setItem('florelle_inv_migv8','1');
         }
+        // Migração v9: custos reais informados pela Bruna (12/2026) — sílica 4kg por buquê
+        // (12kg, 3 usos sem reativar), junco, verniz, plástico filme, foto, tag, isopor 75;
+        // itens novos conservante (30ml por buquê) e envelope. Não mexe nas quantidades.
+        if(!localStorage.getItem('florelle_inv_migv9')){
+          const custosV9={
+            'Sílica':{consumo:4},
+            'Plástico filme':{precoUnit:0.1933,qtdCompra:300,precoCompra:57.99},
+            'Foto instax':{precoUnit:5.95,qtdCompra:20,precoCompra:119},
+            'Verniz':{precoUnit:0.20,qtdCompra:300,precoCompra:60},
+            'Junco':{precoUnit:40,precoCompra:40},
+            'Tag':{precoUnit:4.40,qtdCompra:50,precoCompra:219.97},
+            'Bola isopor 75':{precoUnit:4.20,qtdCompra:10,precoCompra:41.99},
+          };
+          INV.forEach(item=>{if(custosV9[item.nome])Object.assign(item,custosV9[item.nome]);});
+          ['Conservante','Envelope'].forEach(n=>{
+            if(!INV.find(x=>x.nome===n)){const novo=INV_DEFAULT.find(x=>x.nome===n);if(novo)INV.push({id:uid(),historico:[],...novo});}
+          });
+          localStorage.setItem('florelle_inv_migv9','1');
+        }
       }
     } else {
       INV=INV_DEFAULT.map(x=>({id:uid(),historico:[],...x}));
@@ -4528,11 +4551,10 @@ function calcCustoPecas(pecas,redomaOverride){
   const custos=pecas.map(()=>0);
   INV.forEach(item=>{
     if(item.nome==='Custos variáveis')return;
-    if(!item.porProduto&&item.nome==='Sílica'){compart+=(item.consumo||0)*(item.precoUnit||0);return;}
+    if(!item.porProduto&&item.nome==='Sílica'){compart+=(item.consumo||0)*(item.precoUnit||0)*_qtdUsosItem(item,pecas);return;}
     pecas.forEach((p,i)=>{
-      if(item.porProduto&&!item.porProduto.includes(p))return;
       const preco=(redomaOverride!=null&&item.nome==='Redoma sob medida')?redomaOverride:(item.precoUnit||0);
-      custos[i]+=(item.consumo||0)*preco;
+      custos[i]+=(item.consumo||0)*preco*_qtdUsosItem(item,[p]);
     });
   });
   return custos.map(v=>v+compart/n);
