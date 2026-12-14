@@ -1505,7 +1505,8 @@ const PLABEL={quadro25x30:'Quadro 25×30 (acrílico)',quadro32x42:'Quadro 32×42
 // em até 6x sem juros (no cartão). updateCustoBuque() escolhe qual usar pela forma de pagamento.
 const PRECO_SUGERIDO={quadro25x30:'1.790,00',quadro32x42:'1.990,00',quadroMadeira37x40:'1.680,00',quadroMadeira40x60:'1.990,00',quadroMadeira50x70:'2.190,00',cupulaM:'1.690,00',cupulaMini:'780,00',quadroSobMedida:'',multiplos:''};
 const PRECO_SUGERIDO_PARC={quadro25x30:'1.994,00',quadro32x42:'2.217,00',quadroMadeira37x40:'1.871,00',quadroMadeira40x60:'2.217,00',quadroMadeira50x70:'2.440,00',cupulaM:'1.883,00',cupulaMini:'875,00',quadroSobMedida:'',multiplos:''};
-const PRECO_PECA_ADICIONAL=50;
+// Peça adicional (terço, convite, outro) não é cobrada: não soma nada ao valor do pedido.
+const PRECO_PECA_ADICIONAL=0;
 // Custos que não são material de estoque, mas entram no custo de cada pedido:
 // ajuda da mãe (R$100 por peça, menos na mini cúpula) e anúncios (R$2.200 por mês divididos por
 // 10 pedidos; a mini cúpula não entra nessa conta).
