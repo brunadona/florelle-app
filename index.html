@@ -1259,7 +1259,7 @@ body{display:flex;flex-direction:column;overflow:hidden}
         <div class="fg"><label class="fl">Valor total (R$)</label><input id="m-valor" type="text" class="fi" oninput="pagCalc();updateCustoBuque();_calcMargem()" onchange="_valorTotalEditado()" placeholder="Ex: 1.290,00"></div>
       </div>
       <div class="frow">
-        <div class="fg"><label class="fl">Custo total do pedido</label><input id="m-custo" type="text" class="fi" placeholder="R$ 0,00" oninput="_calcMargem()"><div id="m-custo-det" class="hint" style="margin-top:3px"></div></div>
+        <div class="fg"><label class="fl">Custo total do pedido</label><input id="m-custo" type="text" class="fi" placeholder="R$ 0,00" oninput="_calcMargem()"><div id="m-custo-det" class="hint" style="margin-top:3px"></div><div class="hint" style="margin-top:3px">Anúncio R$ 2.200 ÷ <input id="m-pedidos-mes" type="number" min="1" max="60" inputmode="numeric" style="width:52px;height:24px;text-align:center;border:1px solid var(--bd);border-radius:5px" onchange="_setPedidosMes(this.value)"> pedidos no mês</div></div>
         <div class="fg" id="m-margem-row"><label class="fl">Margem de lucro</label><div id="m-margem-disp" style="font-size:13px;font-weight:600;padding:6px 0">—</div></div>
       </div>
 
@@ -1510,10 +1510,18 @@ const PRECO_PECA_ADICIONAL=50;
 // ajuda da mãe (R$100 por peça, menos na mini cúpula) e anúncios (R$2.200 por mês divididos por
 // 10 pedidos; a mini cúpula não entra nessa conta).
 const CUSTO_MAE_PECA=100;
-const ANUNCIO_MES=2200, PEDIDOS_MES_ANUNCIO=10;
-const ANUNCIO_PEDIDO=ANUNCIO_MES/PEDIDOS_MES_ANUNCIO;
+const ANUNCIO_MES=2200;
+// Pedidos do mês que dividem o anúncio: ela ajusta no pedido (campo "pedidos no mês"), fica salvo neste aparelho.
+let PEDIDOS_MES_ANUNCIO=(()=>{try{const n=parseInt(localStorage.getItem('florelle_pedidos_mes'),10);return n>=1&&n<=60?n:10;}catch{return 10;}})();
+function _setPedidosMes(v){
+  const n=Math.max(1,Math.min(60,parseInt(v,10)||10));
+  PEDIDOS_MES_ANUNCIO=n;
+  try{localStorage.setItem('florelle_pedidos_mes',String(n));}catch{}
+  const el=g('m-pedidos-mes');if(el)el.value=n;
+  updateCustoBuque();
+}
 function _custoMaePecas(prods){return prods.reduce((t,p)=>t+((p&&p!=='cupulaMini'&&p!=='multiplos')?CUSTO_MAE_PECA:0),0);}
-function _custoAnuncioPedido(prods){return prods.some(p=>p&&p!=='cupulaMini'&&p!=='multiplos')?ANUNCIO_PEDIDO:0;}
+function _custoAnuncioPedido(prods){return prods.some(p=>p&&p!=='cupulaMini'&&p!=='multiplos')?ANUNCIO_MES/PEDIDOS_MES_ANUNCIO:0;}
 // No cartão em até 6x sem juros ela recebe o valor "à vista" do catálogo; a diferença entre os
 // dois preços é a taxa da maquininha. O lucro do pedido no cartão é calculado sobre o que ela
 // recebe de fato (valor cobrado × fator), não sobre o valor cobrado.
@@ -4550,6 +4558,7 @@ function saveInv(){localStorage.setItem(INV_KEY,JSON.stringify(INV));_pushHistor
 
 function updateCustoBuque(force){
   const produto = radVal('prod')||'';
+  const _pm=g('m-pedidos-mes');if(_pm&&document.activeElement!==_pm)_pm.value=PEDIDOS_MES_ANUNCIO;
   // Campo valor da redoma: visível só para quadroSobMedida
   const redomaPrecoRow=g('redoma-preco-row');
   if(redomaPrecoRow)redomaPrecoRow.classList.toggle('hidden',produto!=='quadroSobMedida');
