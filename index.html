@@ -4360,7 +4360,7 @@ const INV_DEFAULT=[
   //               'montagem' = noivas em secagem/montagem ainda vão usar
   //               'embalagem' = noivas em secagem/montagem/embalado ainda vão usar
   // CONSUMÍVEIS (todos os produtos) — qtdCompra/precoCompra = unidade de venda
-  {nome:'Sílica',           qtdAtual:24,  unidade:'kg',   precoUnit:37.67, consumo:4,     qtdCompra:12,  precoCompra:452,  comprarAntes:true,  porProduto:null, etapaConsumo:'secagem',   linkCompra:''}, // 12kg por buquê, até 3 usos sem reativar = 4kg
+  {nome:'Sílica',           qtdAtual:24,  unidade:'kg',   precoUnit:34.125,consumo:4,     qtdCompra:12,  precoCompra:409.50,  comprarAntes:true,  porProduto:null, etapaConsumo:'secagem',   linkCompra:''}, // 12kg por buquê, até 3 usos sem reativar = 4kg
   {nome:'Plástico filme',   qtdAtual:300, unidade:'m',    precoUnit:0.1936,consumo:24,    qtdCompra:300, precoCompra:58.09,comprarAntes:true,  porProduto:null, etapaConsumo:'secagem',   linkCompra:''},
   {nome:'Cola acrílica',    qtdAtual:250, unidade:'ml',   precoUnit:0.30,  consumo:3,   qtdCompra:250, precoCompra:75,   comprarAntes:false, porProduto:null, etapaConsumo:'montagem',  linkCompra:''},
   {nome:'Papel kraft',      qtdAtual:95,  unidade:'m',    precoUnit:0.80,  consumo:3,   qtdCompra:100, precoCompra:80,   comprarAntes:false, porProduto:null, etapaConsumo:'montagem',  linkCompra:''},
@@ -4553,6 +4553,12 @@ function loadInv(){
           };
           INV.forEach(item=>{if(v11[item.nome])Object.assign(item,v11[item.nome]);});
           localStorage.setItem('florelle_inv_migv11','1');
+        }
+        // Migração v12: sílica nova da transportadora São Miguel, 2 baldes de 12kg por R$819 com frete
+        // (R$409,50 o balde, R$34,125 o kg). Só o preço; o estoque é somado quando chegar.
+        if(!localStorage.getItem('florelle_inv_migv12')){
+          INV.forEach(item=>{if(item.nome==='Sílica')Object.assign(item,{precoUnit:34.125,qtdCompra:12,precoCompra:409.50});});
+          localStorage.setItem('florelle_inv_migv12','1');
         }
       }
     } else {
