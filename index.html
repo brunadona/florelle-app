@@ -1527,6 +1527,16 @@ function _horasPedido(prods){
   if(!ps.length)return 0;
   return ps.reduce((t,p)=>t+(p==='cupulaMini'?2:6),0)+(ps.every(p=>p==='cupulaMini')?1.5:4);
 }
+// Embalagem: ela compra à vista quando o cliente paga à vista (Pix à vista ou cartão) e parcelado quando
+// o cliente parcela no Pix (3x). O preço do estoque é o à vista; no Pix parcelado a embalagem custa R$85.
+const EMB_PARCELADO=85;
+function _acrescimoEmbalagemParcelada(prods,forma){
+  if(forma!=='pix3x')return 0;
+  return prods.reduce((t,p)=>{
+    const it=INV.find(x=>(x.nome==='Embalagem cúpula'||x.nome==='Embalagem quadro')&&x.porProduto&&x.porProduto.includes(p)); // a mini cúpula não entra: sem preço parcelado informado
+    return t+(it?Math.max(0,EMB_PARCELADO-(it.precoUnit||0)):0);
+  },0);
+}
 function _custoMaePecas(prods){return prods.reduce((t,p)=>t+((p&&p!=='cupulaMini'&&p!=='multiplos')?CUSTO_MAE_PECA:0),0);}
 function _custoAnuncioPedido(prods){return prods.some(p=>p&&p!=='cupulaMini'&&p!=='multiplos')?ANUNCIO_MES/PEDIDOS_MES_ANUNCIO:0;}
 // No cartão em até 6x sem juros ela recebe o valor "à vista" do catálogo; a diferença entre os
@@ -2321,7 +2331,7 @@ function _renderMultiplosResumo(){
   const cont=g('multiplos-resumo');if(!cont)return;
   const itens=_getMultiplosItens();
   if(radVal('prod')!=='multiplos'||!itens.length){cont.innerHTML='';return;}
-  const custos=calcCustoPecas(itens);
+  const custos=calcCustoPecas(itens,null,radVal('pag'));
   const brl=cents=>'R$ '+_fmtBRLInput(cents/100);
   const pct=(l,p)=>p>0?Math.round(l/p*100)+'%':'—';
   const cor=l=>l>=0?'#2a7a2a':'#B03420';
@@ -4380,9 +4390,9 @@ const INV_DEFAULT=[
   {nome:'Redoma mini cúpula',qtdAtual:0,  unidade:'un',   precoUnit:100.00,consumo:1,   qtdCompra:1,   precoCompra:100,  comprarAntes:false, porPedido:true, porProduto:['cupulaMini'],                   etapaConsumo:'montagem',  linkCompra:''},
   {nome:'Bola isopor 75',   qtdAtual:5,   unidade:'un',   precoUnit:2.10,  consumo:1,   qtdCompra:20,  precoCompra:42,    comprarAntes:false, porPedido:false,porProduto:['cupulaM','cupulaMini'],                       etapaConsumo:'montagem',  linkCompra:''},
   {nome:'Bola isopor 100',  qtdAtual:5,   unidade:'un',   precoUnit:5.00,  consumo:1,   qtdCompra:1,   precoCompra:5,    comprarAntes:false, porPedido:false,porProduto:['quadro25x30','quadro32x42','quadroSobMedida','quadroMadeira37x40','quadroMadeira40x60','quadroMadeira50x70'],etapaConsumo:'montagem',  linkCompra:''},
-  {nome:'Embalagem cúpula', qtdAtual:2,   unidade:'un',   precoUnit:85.00, consumo:1,   qtdCompra:1,   precoCompra:85,   comprarAntes:true,  porPedido:false,porProduto:['cupulaM'],                                    etapaConsumo:'embalagem', linkCompra:''},
+  {nome:'Embalagem cúpula', qtdAtual:2,   unidade:'un',   precoUnit:72.55, consumo:1,   qtdCompra:1,   precoCompra:72.55,comprarAntes:true,  porPedido:false,porProduto:['cupulaM'],                                    etapaConsumo:'embalagem', linkCompra:''},
   {nome:'Embalagem mini cúpula',qtdAtual:0,unidade:'un',   precoUnit:50.00, consumo:1,   qtdCompra:1,   precoCompra:50,   comprarAntes:true,  porPedido:false,porProduto:['cupulaMini'],                                 etapaConsumo:'embalagem', linkCompra:''},
-  {nome:'Embalagem quadro', qtdAtual:1,   unidade:'un',   precoUnit:85.00, consumo:1,   qtdCompra:1,   precoCompra:85,   comprarAntes:true,  porPedido:false,porProduto:['quadro25x30','quadro32x42','quadroSobMedida','quadroMadeira37x40','quadroMadeira40x60','quadroMadeira50x70'],etapaConsumo:'embalagem', linkCompra:''},
+  {nome:'Embalagem quadro', qtdAtual:1,   unidade:'un',   precoUnit:82.22, consumo:1,   qtdCompra:1,   precoCompra:82.22,   comprarAntes:true,  porPedido:false,porProduto:['quadro25x30','quadro32x42','quadroSobMedida','quadroMadeira37x40','quadroMadeira40x60','quadroMadeira50x70'],etapaConsumo:'embalagem', linkCompra:''},
   {nome:'Redoma sob medida',qtdAtual:0,   unidade:'un',   precoUnit:400.00,consumo:1,   qtdCompra:1,   precoCompra:400,  comprarAntes:false, porPedido:true, porProduto:['quadroSobMedida'],                         etapaConsumo:'montagem',  linkCompra:''},
   {nome:'Moldura madeira 30×40 (revestida, vidro, fundo foam + passe-partout)',qtdAtual:0,unidade:'un',  precoUnit:285.60,consumo:1,   qtdCompra:1,   precoCompra:285.60,  comprarAntes:false, porPedido:true, porProduto:['quadroMadeira37x40'],           etapaConsumo:'montagem',  linkCompra:''},
   {nome:'Moldura madeira 40×60 (revestida, vidro, fundo foam + passe-partout)',qtdAtual:0,unidade:'un',  precoUnit:446.30,consumo:1,   qtdCompra:1,   precoCompra:446.30,  comprarAntes:false, porPedido:true, porProduto:['quadroMadeira40x60'],           etapaConsumo:'montagem',  linkCompra:''},
@@ -4560,6 +4570,15 @@ function loadInv(){
           INV.forEach(item=>{if(item.nome==='Sílica')Object.assign(item,{precoUnit:34.125,qtdCompra:12,precoCompra:409.50});});
           localStorage.setItem('florelle_inv_migv12','1');
         }
+        // Migração v13: embalagens do pedido de janeiro pagas à vista no Pix: 12 cúpulas R$900 + 2 quadros R$170
+        // = R$1.070, pagos R$1.035 (cúpula R$72,55 e quadro R$82,22 já com o desconto). Parcelado a cúpula sai R$85.
+        if(!localStorage.getItem('florelle_inv_migv13')){
+          INV.forEach(item=>{
+            if(item.nome==='Embalagem cúpula')Object.assign(item,{precoUnit:72.55,precoCompra:72.55});
+            if(item.nome==='Embalagem quadro')Object.assign(item,{precoUnit:82.22,precoCompra:82.22});
+          });
+          localStorage.setItem('florelle_inv_migv13','1');
+        }
       }
     } else {
       INV=INV_DEFAULT.map(x=>({id:uid(),historico:[],...x}));
@@ -4587,7 +4606,7 @@ function updateCustoBuque(force){
   if(!produto){setTimeout(_calcMargem,0);return;}
   const _rpRaw=_parseBRL(gv('m-redoma-preco'));
   const redomaOverride=produto==='quadroSobMedida'&&_rpRaw>0?_rpRaw/100:null;
-  const custo=calcCustoBuque(produto,redomaOverride,_getMultiplosItens());
+  const custo=calcCustoBuque(produto,redomaOverride,_getMultiplosItens(),radVal('pag'));
   sv2('m-custo',_fmtBRLInput(custo));
   const _alvosDet=produto==='multiplos'?_getMultiplosItens():[produto];
   const _mae=_custoMaePecas(_alvosDet),_anu=_custoAnuncioPedido(_alvosDet),_detEl=g('m-custo-det');
@@ -4619,10 +4638,10 @@ function updateCustoBuque(force){
 // subprodutos: só usado quando produto==='multiplos' — lista dos produtos reais que compõem
 // o combo (ex: ['cupulaM','cupulaMini']). Sem isso, um item específico de produto (redoma,
 // moldura) nunca batia com "multiplos" e ficava de fora do custo inteiro.
-function calcCustoBuque(produto,redomaOverride,subprodutos){
+function calcCustoBuque(produto,redomaOverride,subprodutos,forma){
   const CUSTOS_VARIAVEIS = 50.00;
   const alvos = produto==='multiplos' ? (subprodutos||[]) : [produto||''];
-  let total = CUSTOS_VARIAVEIS + _custoMaePecas(alvos) + _custoAnuncioPedido(alvos);
+  let total = CUSTOS_VARIAVEIS + _custoMaePecas(alvos) + _custoAnuncioPedido(alvos) + _acrescimoEmbalagemParcelada(alvos,forma);
   INV.forEach(item=>{
     if(item.nome==='Custos variáveis') return;
     const usos=_qtdUsosItem(item,alvos);
@@ -4637,10 +4656,10 @@ function calcCustoBuque(produto,redomaOverride,subprodutos){
 // cada peça leva o que é dela (redoma/moldura/isopor do produto dela + os materiais comuns),
 // e o que é do pedido inteiro — os R$50 de custos variáveis e a sílica, que seca tudo junto —
 // é dividido igualmente. A soma das peças é exatamente o custo do pedido.
-function calcCustoPecas(pecas,redomaOverride){
+function calcCustoPecas(pecas,redomaOverride,forma){
   const n=pecas.length;if(!n)return [];
   let compart=50.00+_custoAnuncioPedido(pecas); // CUSTOS_VARIAVEIS e anúncio: do pedido inteiro
-  const custos=pecas.map(p=>_custoMaePecas([p]));
+  const custos=pecas.map(p=>_custoMaePecas([p])+_acrescimoEmbalagemParcelada([p],forma));
   INV.forEach(item=>{
     if(item.nome==='Custos variáveis')return;
     if(!item.porProduto&&item.nome==='Sílica'){compart+=(item.consumo||0)*(item.precoUnit||0)*_qtdUsosItem(item,pecas);return;}
@@ -5500,7 +5519,7 @@ function renderSummary(){
     const bs=ativos.filter(b=>b.produto===pk);
     if(!bs.length)return null;
     const totV=bs.reduce((s,b)=>s+calcValor(b),0);
-    const totC=bs.reduce((s,b)=>s+calcCustoBuque(pk,null,b.multiplosItens||[]),0);
+    const totC=bs.reduce((s,b)=>s+calcCustoBuque(pk,null,b.multiplosItens||[],b.formaPagamento),0);
     // no cartão ela recebe o valor à vista: o lucro é sobre o que entra de fato
     const totLiq=bs.reduce((s,b)=>s+(b.formaPagamento==='cartao'?calcValor(b)*_fatorCartao(pk):calcValor(b)),0);
     const totM=totLiq-totC;
