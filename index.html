@@ -1259,7 +1259,7 @@ body{display:flex;flex-direction:column;overflow:hidden}
         <div class="fg"><label class="fl">Valor total (R$)</label><input id="m-valor" type="text" class="fi" oninput="pagCalc();updateCustoBuque();_calcMargem()" onchange="_valorTotalEditado()" placeholder="Ex: 1.290,00"></div>
       </div>
       <div class="frow">
-        <div class="fg"><label class="fl">Custo de material</label><input id="m-custo" type="text" class="fi" placeholder="R$ 0,00" oninput="_calcMargem()"></div>
+        <div class="fg"><label class="fl">Custo total do pedido</label><input id="m-custo" type="text" class="fi" placeholder="R$ 0,00" oninput="_calcMargem()"><div id="m-custo-det" class="hint" style="margin-top:3px"></div></div>
         <div class="fg" id="m-margem-row"><label class="fl">Margem de lucro</label><div id="m-margem-disp" style="font-size:13px;font-weight:600;padding:6px 0">—</div></div>
       </div>
 
@@ -1506,6 +1506,27 @@ const PLABEL={quadro25x30:'Quadro 25×30 (acrílico)',quadro32x42:'Quadro 32×42
 const PRECO_SUGERIDO={quadro25x30:'1.790,00',quadro32x42:'1.990,00',quadroMadeira37x40:'1.680,00',quadroMadeira40x60:'1.990,00',quadroMadeira50x70:'2.190,00',cupulaM:'1.690,00',cupulaMini:'780,00',quadroSobMedida:'',multiplos:''};
 const PRECO_SUGERIDO_PARC={quadro25x30:'1.994,00',quadro32x42:'2.217,00',quadroMadeira37x40:'1.871,00',quadroMadeira40x60:'2.217,00',quadroMadeira50x70:'2.440,00',cupulaM:'1.883,00',cupulaMini:'875,00',quadroSobMedida:'',multiplos:''};
 const PRECO_PECA_ADICIONAL=50;
+// Custos que não são material de estoque, mas entram no custo de cada pedido:
+// ajuda da mãe (R$100 por peça, menos na mini cúpula) e anúncios (R$2.200 por mês divididos por
+// 10 pedidos; a mini cúpula não entra nessa conta).
+const CUSTO_MAE_PECA=100;
+const ANUNCIO_MES=2200, PEDIDOS_MES_ANUNCIO=10;
+const ANUNCIO_PEDIDO=ANUNCIO_MES/PEDIDOS_MES_ANUNCIO;
+function _custoMaePecas(prods){return prods.reduce((t,p)=>t+((p&&p!=='cupulaMini'&&p!=='multiplos')?CUSTO_MAE_PECA:0),0);}
+function _custoAnuncioPedido(prods){return prods.some(p=>p&&p!=='cupulaMini'&&p!=='multiplos')?ANUNCIO_PEDIDO:0;}
+// No cartão em até 6x sem juros ela recebe o valor "à vista" do catálogo; a diferença entre os
+// dois preços é a taxa da maquininha. O lucro do pedido no cartão é calculado sobre o que ela
+// recebe de fato (valor cobrado × fator), não sobre o valor cobrado.
+const FATOR_CARTAO_PADRAO=0.8975; // peça sem preço de catálogo (sob medida): média dos produtos da tabela
+function _fatorCartao(prod){
+  const a=PRECO_SUGERIDO[prod],p=PRECO_SUGERIDO_PARC[prod];
+  if(!a||!p)return FATOR_CARTAO_PADRAO;
+  return _parseBRL(a)/_parseBRL(p);
+}
+// Valor que ela recebe (centavos) de um valor cobrado (centavos) numa peça, conforme a forma de pagamento.
+function _liquidoCents(cobradoCents,prod,forma){
+  return forma==='cartao'?Math.round(cobradoCents*_fatorCartao(prod)):cobradoCents;
+}
 const PAGLABEL={pixAVista:'Pix à vista',pix3x:'Pix parcelado',cartao:'Cartão'};
 const EMBLABEL={naoEncomendada:'À encomendar',encomendada:'Encomendada',emMaos:'Em mãos'};
 const EMBDOT={naoEncomendada:'pk-no',encomendada:'pk-or',emMaos:'pk-ok'};
@@ -2008,9 +2029,21 @@ function _calcMargem(){
   const vt=_parseBRL(gv('m-valor')||'')/100;
   const cu=_parseBRL(gv('m-custo')||'')/100;
   if(!vt||vt<=0){elDisp.textContent='—';elDisp.style.color='var(--txm)';return;}
-  const margem=vt-cu;
-  const pct=vt>0?Math.round((margem/vt)*100):0;
-  elDisp.textContent=fmtBRL(margem)+' ('+pct+'%)';
+  const forma=radVal('pag');
+  const prod=radVal('prod');
+  let liq=vt;
+  if(forma==='cartao'){
+    if(prod==='multiplos'){
+      // várias peças: cada uma com o seu fator, na proporção do preço de catálogo parcelado
+      const itens=_getMultiplosItens();
+      const pesos=itens.map(k=>PRECO_SUGERIDO_PARC[k]?_parseBRL(PRECO_SUGERIDO_PARC[k]):0);
+      const soma=pesos.reduce((a,b)=>a+b,0);
+      liq=soma>0?itens.reduce((t,k,i)=>t+vt*pesos[i]/soma*_fatorCartao(k),0):vt*FATOR_CARTAO_PADRAO;
+    } else liq=vt*_fatorCartao(prod);
+  }
+  const margem=liq-cu;
+  const pct=liq>0?Math.round((margem/liq)*100):0;
+  elDisp.textContent=fmtBRL(margem)+' ('+pct+'%)'+(forma==='cartao'?' · já sem a taxa do cartão':'');
   elDisp.style.color=margem>=0?'#2a7a2a':'#B03420';
 }
 
@@ -2280,20 +2313,24 @@ function _renderMultiplosResumo(){
   let acum=0,antes=0;
   const custoC=custos.map(v=>{acum+=v;const r=Math.round(acum*100)-antes;antes+=r;return r;});
   const vals=_getMultiplosValores().map(_parseBRL);
+  const forma=radVal('pag');
   let todosComPreco=true,tabTotal=0,tabCompleta=true;
   const td='padding:3px 10px 3px 0;white-space:nowrap';
   const linhas=itens.map((k,i)=>{
     const p=vals[i]||0;if(!p)todosComPreco=false;
     const t=_tabelaCents(k);tabTotal+=t;if(!t)tabCompleta=false;
-    const l=p-custoC[i];
-    return `<tr><td style="${td}">${i+1}. ${esc(PLABEL[k]||k)}</td><td style="${td};color:var(--txl)">${t?brl(t):'—'}</td><td style="${td}">${p?brl(p):'—'}</td><td style="${td}">${brl(custoC[i])}</td><td style="${td};font-weight:600;color:${p?cor(l):'inherit'}">${p?brl(l):'—'}</td><td style="${td}">${p?pct(l,p):'—'}</td></tr>`;
+    const l=_liquidoCents(p,k,forma)-custoC[i];
+    return `<tr><td style="${td}">${i+1}. ${esc(PLABEL[k]||k)}</td><td style="${td};color:var(--txl)">${t?brl(t):'—'}</td><td style="${td}">${p?brl(p):'—'}</td><td style="${td}">${brl(custoC[i])}</td><td style="${td};font-weight:600;color:${p?cor(l):'inherit'}">${p?brl(l):'—'}</td><td style="${td}">${p?pct(l,_liquidoCents(p,k,forma)):'—'}</td></tr>`;
   }).join('');
   const totCusto=custoC.reduce((s,v)=>s+v,0);
   const vt=_parseBRL(gv('m-valor'));
-  const lt=vt-totCusto;
+  const somaP=vals.reduce((a,b)=>a+b,0);
+  const somaLiq=vals.reduce((a,b,i)=>a+_liquidoCents(b,itens[i],forma),0);
+  const vtLiq=forma==='cartao'?(somaP>0?Math.round(vt*somaLiq/somaP):Math.round(vt*FATOR_CARTAO_PADRAO)):vt;
+  const lt=vtLiq-totCusto;
   const desc=tabCompleta&&tabTotal>0?tabTotal-vt:0;
   const linhaDesc=desc>0?`<p style="margin:4px 0 0;font-size:12px;color:var(--txm)">Valor de tabela ${brl(tabTotal)} − desconto <b>${brl(desc)}</b> (${(desc/tabTotal*100).toFixed(1).replace('.',',')}%) = ${brl(vt)}</p>`:'';
-  cont.innerHTML=`<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="text-align:left;color:var(--txl)"><th style="${td}">Peça</th><th style="${td}">Tabela</th><th style="${td}">Cobrado</th><th style="${td}">Custo</th><th style="${td}">Lucro</th><th style="${td}">Margem</th></tr></thead><tbody>${linhas}<tr style="border-top:1.5px solid var(--bd);font-weight:700"><td style="${td}">Total do pedido</td><td style="${td};color:var(--txl)">${tabCompleta&&tabTotal?brl(tabTotal):'—'}</td><td style="${td}">${brl(vt)}</td><td style="${td}">${brl(totCusto)}</td><td style="${td};color:${cor(lt)}">${brl(lt)}</td><td style="${td}">${pct(lt,vt)}</td></tr></tbody></table></div>${linhaDesc}${todosComPreco?'':'<p class="hint" style="margin-top:4px">Informe o preço de cada peça (ou o Valor total + "Ratear o valor total entre as peças") pra ver o lucro de cada uma.</p>'}`;
+  cont.innerHTML=`<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="text-align:left;color:var(--txl)"><th style="${td}">Peça</th><th style="${td}">Tabela</th><th style="${td}">Cobrado</th><th style="${td}">Custo</th><th style="${td}">Lucro</th><th style="${td}">Margem</th></tr></thead><tbody>${linhas}<tr style="border-top:1.5px solid var(--bd);font-weight:700"><td style="${td}">Total do pedido</td><td style="${td};color:var(--txl)">${tabCompleta&&tabTotal?brl(tabTotal):'—'}</td><td style="${td}">${brl(vt)}</td><td style="${td}">${brl(totCusto)}</td><td style="${td};color:${cor(lt)}">${brl(lt)}</td><td style="${td}">${pct(lt,vtLiq)}</td></tr></tbody></table></div>${forma==='cartao'?'<p class="hint" style="margin-top:4px">Lucro e margem já descontam a taxa do cartão (no 6x você recebe o valor à vista).</p>':''}${linhaDesc}${todosComPreco?'':'<p class="hint" style="margin-top:4px">Informe o preço de cada peça (ou o Valor total + "Ratear o valor total entre as peças") pra ver o lucro de cada uma.</p>'}`;
 }
 // Lista de produtos "de verdade" usados por essa noiva pra qualquer cálculo de material
 // (custo, lista de compras, dedução de estoque) — o próprio produto, ou as peças do pedido
@@ -2307,7 +2344,7 @@ function _produtosDaNoiva(b){
 // moldura, isopor): 1x por PEÇA que usa esse item (3 cúpulas = 3 redomas). Item comum (cola,
 // verniz, inseticida...): 1x por peça — um pedido de 2 peças gasta o dobro de acabamento.
 // Exceção: Sílica seca as peças do pedido no mesmo lote, então conta 1x sempre (não por peça).
-const ITENS_MEIO_NA_MINI=['Sílica','Verniz','Junco']; // a mini cúpula gasta metade desses
+const ITENS_MEIO_NA_MINI=['Sílica','Verniz']; // a mini cúpula gasta metade desses (junco ela não usa)
 function _qtdUsosItem(item,produtos){
   if(item.porProduto)return produtos.filter(p=>item.porProduto.includes(p)).length;
   const meio=ITENS_MEIO_NA_MINI.includes(item.nome);
@@ -4308,27 +4345,28 @@ const INV_DEFAULT=[
   //               'embalagem' = noivas em secagem/montagem/embalado ainda vão usar
   // CONSUMÍVEIS (todos os produtos) — qtdCompra/precoCompra = unidade de venda
   {nome:'Sílica',           qtdAtual:24,  unidade:'kg',   precoUnit:37.67, consumo:4,     qtdCompra:12,  precoCompra:452,  comprarAntes:true,  porProduto:null, etapaConsumo:'secagem',   linkCompra:''}, // 12kg por buquê, até 3 usos sem reativar = 4kg
-  {nome:'Plástico filme',   qtdAtual:300, unidade:'m',    precoUnit:0.1933,consumo:24,    qtdCompra:300, precoCompra:57.99,comprarAntes:true,  porProduto:null, etapaConsumo:'secagem',   linkCompra:''},
+  {nome:'Plástico filme',   qtdAtual:300, unidade:'m',    precoUnit:0.1936,consumo:24,    qtdCompra:300, precoCompra:58.09,comprarAntes:true,  porProduto:null, etapaConsumo:'secagem',   linkCompra:''},
   {nome:'Cola acrílica',    qtdAtual:250, unidade:'ml',   precoUnit:0.30,  consumo:3,   qtdCompra:250, precoCompra:75,   comprarAntes:false, porProduto:null, etapaConsumo:'montagem',  linkCompra:''},
   {nome:'Papel kraft',      qtdAtual:95,  unidade:'m',    precoUnit:0.80,  consumo:3,   qtdCompra:100, precoCompra:80,   comprarAntes:false, porProduto:null, etapaConsumo:'montagem',  linkCompra:''},
   {nome:'Foto instax',      qtdAtual:7,   unidade:'foto', precoUnit:5.95,  consumo:1,     qtdCompra:20,  precoCompra:119,  comprarAntes:false, porProduto:null, etapaConsumo:'montagem',  linkCompra:''},
-  {nome:'Verniz',           qtdAtual:600, unidade:'ml',   precoUnit:0.20,  consumo:100,   qtdCompra:300, precoCompra:60,   comprarAntes:false, porProduto:null, etapaConsumo:'montagem',  linkCompra:''},
-  {nome:'Junco',            qtdAtual:3,   unidade:'maço', precoUnit:40.00, consumo:1,   qtdCompra:1,   precoCompra:40,   comprarAntes:false, porProduto:null, etapaConsumo:'montagem',  linkCompra:'https://shopee.com.br/Kit-Hastes-Junco-Para-Buqu%C3%AA-Desidratado-Junco-Artesanal-16cm-X-12cm-i.1173738155.58260587892?extraParams=%7B%22display_model_id%22%3A189189369930%2C%22model_selection_logic%22%3A3%7D'},
-  {nome:'Bastão cola quente',qtdAtual:50, unidade:'un',   precoUnit:0.08,  consumo:10,  qtdCompra:500, precoCompra:40,   comprarAntes:false, porProduto:null, etapaConsumo:'montagem',  linkCompra:''},
+  {nome:'Verniz',           qtdAtual:600, unidade:'ml',   precoUnit:0.2030,consumo:100,   qtdCompra:300, precoCompra:60.91,   comprarAntes:false, porProduto:null, etapaConsumo:'montagem',  linkCompra:''},
+  {nome:'Junco',            qtdAtual:3,   unidade:'maço', precoUnit:40.00, consumo:1,   qtdCompra:1,   precoCompra:40,   comprarAntes:false, porProduto:['quadro25x30','quadro32x42','quadroSobMedida','cupulaM'], etapaConsumo:'montagem',  linkCompra:'https://shopee.com.br/Kit-Hastes-Junco-Para-Buqu%C3%AA-Desidratado-Junco-Artesanal-16cm-X-12cm-i.1173738155.58260587892?extraParams=%7B%22display_model_id%22%3A189189369930%2C%22model_selection_logic%22%3A3%7D'},
+  {nome:'Bastão cola quente',qtdAtual:50, unidade:'un',   precoUnit:0.5874,consumo:10,  qtdCompra:80,  precoCompra:46.99,   comprarAntes:false, porProduto:null, etapaConsumo:'montagem',  linkCompra:''},
   {nome:'Tag',              qtdAtual:12,  unidade:'un',   precoUnit:4.40,  consumo:1,   qtdCompra:50,  precoCompra:219.97, comprarAntes:false, porProduto:null, etapaConsumo:'montagem',  linkCompra:'https://shopee.com.br/Tag-Personalizada-Nome-Acr%C3%ADlico-Espelhado-Etiqueta-Decorativa-Aplique-Redondo-4CM-i.1173738155.22293754539?extraParams=%7B%22display_model_id%22%3A119722812121%2C%22model_selection_logic%22%3A3%7D'},
-  {nome:'Papelaria',        qtdAtual:8,   unidade:'un',   precoUnit:10.00, consumo:1,   qtdCompra:null,precoCompra:null, comprarAntes:false, porProduto:null, etapaConsumo:'montagem',  linkCompra:''},
   {nome:'Inseticida',       qtdAtual:1,   unidade:'un',   precoUnit:5.00,  consumo:1,   qtdCompra:6,   precoCompra:30,   comprarAntes:false, porProduto:null, etapaConsumo:'montagem',  linkCompra:''}, // frasco 30,00 rende 6 buquês (1 aplicação cada)
   {nome:'Conservante',      qtdAtual:1000,unidade:'ml',   precoUnit:0.07,  consumo:30,    qtdCompra:1000,precoCompra:70,   comprarAntes:false, porProduto:null, etapaConsumo:'montagem',  linkCompra:''},
-  {nome:'Envelope',         qtdAtual:50,  unidade:'un',   precoUnit:4.416, consumo:1,     qtdCompra:50,  precoCompra:220.80,comprarAntes:false,porProduto:null, etapaConsumo:'montagem',  linkCompra:''},
+  {nome:'Renda do laço',   qtdAtual:50,  unidade:'m',    precoUnit:1.298, consumo:2,   qtdCompra:50,  precoCompra:64.90,comprarAntes:false, porProduto:null, etapaConsumo:'embalagem', linkCompra:''}, // 2m por embalagem
+  {nome:'Envelope + papelaria',qtdAtual:50,  unidade:'un',   precoUnit:4.416, consumo:1,     qtdCompra:50,  precoCompra:220.80,comprarAntes:false,porProduto:null, etapaConsumo:'montagem',  linkCompra:''},
   // DEPENDENTES DO PRODUTO
-  {nome:'Redoma 32×42',     qtdAtual:0,   unidade:'un',   precoUnit:410.00,consumo:1,   qtdCompra:1,   precoCompra:410,  comprarAntes:false, porPedido:true, porProduto:['quadro32x42'],                             etapaConsumo:'montagem',  linkCompra:'https://shopee.com.br/Moldura-P-Buqu%C3%AA-Eternizado-Inclinada-Acr%C3%ADlico-Transparante-e-Fundo-Borda-Espalho-Prata-43x33x12-cm-cm-i.1173738155.19999605793?extraParams=%7B%22display_model_id%22%3A149547184988%2C%22model_selection_logic%22%3A3%7D'},
+  {nome:'Redoma 32×42',     qtdAtual:0,   unidade:'un',   precoUnit:403.00,consumo:1,   qtdCompra:1,   precoCompra:403,  comprarAntes:false, porPedido:true, porProduto:['quadro32x42'],                             etapaConsumo:'montagem',  linkCompra:'https://shopee.com.br/Moldura-P-Buqu%C3%AA-Eternizado-Inclinada-Acr%C3%ADlico-Transparante-e-Fundo-Borda-Espalho-Prata-43x33x12-cm-cm-i.1173738155.19999605793?extraParams=%7B%22display_model_id%22%3A149547184988%2C%22model_selection_logic%22%3A3%7D'},
   {nome:'Redoma 25×30',     qtdAtual:0,   unidade:'un',   precoUnit:300.00,consumo:1,   qtdCompra:1,   precoCompra:300,  comprarAntes:false, porPedido:true, porProduto:['quadro25x30'],                             etapaConsumo:'montagem',  linkCompra:'https://shopee.com.br/Moldura-Acr%C3%ADlico-Buqu%C3%AA-Eternizado-Tam-24x34x13-i.1173738155.19899311665?extraParams=%7B%22display_model_id%22%3A209176646629%2C%22model_selection_logic%22%3A3%7D'},
   {nome:'Cúpula 18×30',     qtdAtual:0,   unidade:'un',   precoUnit:150.00,consumo:1,   qtdCompra:1,   precoCompra:150,  comprarAntes:false, porPedido:true, porProduto:['cupulaM'],                       etapaConsumo:'montagem',  linkCompra:''},
   {nome:'Redoma mini cúpula',qtdAtual:0,  unidade:'un',   precoUnit:100.00,consumo:1,   qtdCompra:1,   precoCompra:100,  comprarAntes:false, porPedido:true, porProduto:['cupulaMini'],                   etapaConsumo:'montagem',  linkCompra:''},
-  {nome:'Bola isopor 75',   qtdAtual:5,   unidade:'un',   precoUnit:4.20,  consumo:1,   qtdCompra:10,  precoCompra:41.99,    comprarAntes:false, porPedido:false,porProduto:['cupulaM','cupulaMini'],                       etapaConsumo:'montagem',  linkCompra:''},
+  {nome:'Bola isopor 75',   qtdAtual:5,   unidade:'un',   precoUnit:2.10,  consumo:1,   qtdCompra:20,  precoCompra:42,    comprarAntes:false, porPedido:false,porProduto:['cupulaM','cupulaMini'],                       etapaConsumo:'montagem',  linkCompra:''},
   {nome:'Bola isopor 100',  qtdAtual:5,   unidade:'un',   precoUnit:5.00,  consumo:1,   qtdCompra:1,   precoCompra:5,    comprarAntes:false, porPedido:false,porProduto:['quadro25x30','quadro32x42','quadroSobMedida','quadroMadeira37x40','quadroMadeira40x60','quadroMadeira50x70'],etapaConsumo:'montagem',  linkCompra:''},
-  {nome:'Embalagem cúpula', qtdAtual:2,   unidade:'un',   precoUnit:80.00, consumo:1,   qtdCompra:1,   precoCompra:80,   comprarAntes:true,  porPedido:false,porProduto:['cupulaM','cupulaMini'],                       etapaConsumo:'embalagem', linkCompra:''},
-  {nome:'Embalagem quadro', qtdAtual:1,   unidade:'un',   precoUnit:80.00, consumo:1,   qtdCompra:1,   precoCompra:80,   comprarAntes:true,  porPedido:false,porProduto:['quadro25x30','quadro32x42','quadroSobMedida','quadroMadeira37x40','quadroMadeira40x60','quadroMadeira50x70'],etapaConsumo:'embalagem', linkCompra:''},
+  {nome:'Embalagem cúpula', qtdAtual:2,   unidade:'un',   precoUnit:85.00, consumo:1,   qtdCompra:1,   precoCompra:85,   comprarAntes:true,  porPedido:false,porProduto:['cupulaM'],                                    etapaConsumo:'embalagem', linkCompra:''},
+  {nome:'Embalagem mini cúpula',qtdAtual:0,unidade:'un',   precoUnit:50.00, consumo:1,   qtdCompra:1,   precoCompra:50,   comprarAntes:true,  porPedido:false,porProduto:['cupulaMini'],                                 etapaConsumo:'embalagem', linkCompra:''},
+  {nome:'Embalagem quadro', qtdAtual:1,   unidade:'un',   precoUnit:85.00, consumo:1,   qtdCompra:1,   precoCompra:85,   comprarAntes:true,  porPedido:false,porProduto:['quadro25x30','quadro32x42','quadroSobMedida','quadroMadeira37x40','quadroMadeira40x60','quadroMadeira50x70'],etapaConsumo:'embalagem', linkCompra:''},
   {nome:'Redoma sob medida',qtdAtual:0,   unidade:'un',   precoUnit:400.00,consumo:1,   qtdCompra:1,   precoCompra:400,  comprarAntes:false, porPedido:true, porProduto:['quadroSobMedida'],                         etapaConsumo:'montagem',  linkCompra:''},
   {nome:'Moldura madeira 30×40 (revestida, vidro, fundo foam + passe-partout)',qtdAtual:0,unidade:'un',  precoUnit:285.60,consumo:1,   qtdCompra:1,   precoCompra:285.60,  comprarAntes:false, porPedido:true, porProduto:['quadroMadeira37x40'],           etapaConsumo:'montagem',  linkCompra:''},
   {nome:'Moldura madeira 40×60 (revestida, vidro, fundo foam + passe-partout)',qtdAtual:0,unidade:'un',  precoUnit:446.30,consumo:1,   qtdCompra:1,   precoCompra:446.30,  comprarAntes:false, porPedido:true, porProduto:['quadroMadeira40x60'],           etapaConsumo:'montagem',  linkCompra:''},
@@ -4349,7 +4387,10 @@ function loadInv(){
           if(item.porProduto){item.porProduto=item.porProduto.map(p=>p==='quadro32x34'?'quadro32x42':p);}
           if(item.nome==='Redoma 32×34')item.nome='Redoma 32×42';
           if(item.nome==='Cúpula')item.nome='Cúpula 18×30';
+          if(item.nome==='Envelope')item.nome='Envelope + papelaria';
         });
+        // A papelaria passou a ser contada junto com o envelope (mesmo custo de R$4,42 por buquê)
+        INV=INV.filter(x=>x.nome!=='Papelaria');
         // Remover duplicatas por nome (manter o primeiro encontrado)
         const seen=new Set();INV=INV.filter(x=>{if(seen.has(x.nome))return false;seen.add(x.nome);return true;});
         // Adicionar quadroSobMedida ao porProduto de itens de quadro (migração)
@@ -4472,6 +4513,31 @@ function loadInv(){
           });
           localStorage.setItem('florelle_inv_migv9','1');
         }
+        // Migração v10: embalagem da cúpula 18×30 e dos quadros = R$85; a mini cúpula tem embalagem
+        // própria de R$50 (antes dividia a da cúpula grande, a R$80). Não mexe no estoque.
+        if(!localStorage.getItem('florelle_inv_migv10')){
+          const v10={
+            'Embalagem cúpula':{precoUnit:85,precoCompra:85,porProduto:['cupulaM']},
+            'Embalagem quadro':{precoUnit:85,precoCompra:85},
+            'Embalagem mini cúpula':{precoUnit:50,precoCompra:50,porProduto:['cupulaMini']},
+          };
+          INV.forEach(item=>{if(v10[item.nome])Object.assign(item,v10[item.nome]);});
+          localStorage.setItem('florelle_inv_migv10','1');
+        }
+        // Migração v11: custos reais informados pela Bruna (14/12/2026). Não mexe nas quantidades.
+        // Junco só nos acrílicos e na cúpula 18×30; moldura acrílica 32×42 a R$403 (Pix).
+        if(!localStorage.getItem('florelle_inv_migv11')){
+          const v11={
+            'Plástico filme':{precoUnit:0.1936,qtdCompra:300,precoCompra:58.09},
+            'Verniz':{precoUnit:0.2030,qtdCompra:300,precoCompra:60.91},
+            'Bastão cola quente':{precoUnit:0.5874,qtdCompra:80,precoCompra:46.99},
+            'Bola isopor 75':{precoUnit:2.10,qtdCompra:20,precoCompra:42},
+            'Redoma 32×42':{precoUnit:403,precoCompra:403},
+            'Junco':{porProduto:['quadro25x30','quadro32x42','quadroSobMedida','cupulaM']},
+          };
+          INV.forEach(item=>{if(v11[item.nome])Object.assign(item,v11[item.nome]);});
+          localStorage.setItem('florelle_inv_migv11','1');
+        }
       }
     } else {
       INV=INV_DEFAULT.map(x=>({id:uid(),historico:[],...x}));
@@ -4500,6 +4566,9 @@ function updateCustoBuque(force){
   const redomaOverride=produto==='quadroSobMedida'&&_rpRaw>0?_rpRaw/100:null;
   const custo=calcCustoBuque(produto,redomaOverride,_getMultiplosItens());
   sv2('m-custo',_fmtBRLInput(custo));
+  const _alvosDet=produto==='multiplos'?_getMultiplosItens():[produto];
+  const _mae=_custoMaePecas(_alvosDet),_anu=_custoAnuncioPedido(_alvosDet),_detEl=g('m-custo-det');
+  if(_detEl)_detEl.textContent='Material '+fmtBRL(custo-_mae-_anu)+(_mae?' + mãe '+fmtBRL(_mae):'')+(_anu?' + anúncio '+fmtBRL(_anu):'');
   const _curVal=gv('m-valor').trim();
   // force=true (troca de produto): sempre atualiza pro preço sugerido do produto novo.
   // force=false (digitando no campo valor, ou ajustando valor da redoma): só preenche se
@@ -4530,7 +4599,7 @@ function updateCustoBuque(force){
 function calcCustoBuque(produto,redomaOverride,subprodutos){
   const CUSTOS_VARIAVEIS = 50.00;
   const alvos = produto==='multiplos' ? (subprodutos||[]) : [produto||''];
-  let total = CUSTOS_VARIAVEIS;
+  let total = CUSTOS_VARIAVEIS + _custoMaePecas(alvos) + _custoAnuncioPedido(alvos);
   INV.forEach(item=>{
     if(item.nome==='Custos variáveis') return;
     const usos=_qtdUsosItem(item,alvos);
@@ -4547,8 +4616,8 @@ function calcCustoBuque(produto,redomaOverride,subprodutos){
 // é dividido igualmente. A soma das peças é exatamente o custo do pedido.
 function calcCustoPecas(pecas,redomaOverride){
   const n=pecas.length;if(!n)return [];
-  let compart=50.00; // CUSTOS_VARIAVEIS do pedido
-  const custos=pecas.map(()=>0);
+  let compart=50.00+_custoAnuncioPedido(pecas); // CUSTOS_VARIAVEIS e anúncio: do pedido inteiro
+  const custos=pecas.map(p=>_custoMaePecas([p]));
   INV.forEach(item=>{
     if(item.nome==='Custos variáveis')return;
     if(!item.porProduto&&item.nome==='Sílica'){compart+=(item.consumo||0)*(item.precoUnit||0)*_qtdUsosItem(item,pecas);return;}
@@ -5408,9 +5477,11 @@ function renderSummary(){
     const bs=ativos.filter(b=>b.produto===pk);
     if(!bs.length)return null;
     const totV=bs.reduce((s,b)=>s+calcValor(b),0);
-    const totC=bs.reduce((s,b)=>s+calcCustoBuque(pk),0);
-    const totM=totV-totC;
-    return{pk,lbl:PLABEL[pk],qt:bs.length,totV,totM};
+    const totC=bs.reduce((s,b)=>s+calcCustoBuque(pk,null,b.multiplosItens||[]),0);
+    // no cartão ela recebe o valor à vista: o lucro é sobre o que entra de fato
+    const totLiq=bs.reduce((s,b)=>s+(b.formaPagamento==='cartao'?calcValor(b)*_fatorCartao(pk):calcValor(b)),0);
+    const totM=totLiq-totC;
+    return{pk,lbl:PLABEL[pk],qt:bs.length,totV,totLiq,totM};
   }).filter(Boolean);
   if(prodRows.length){
     const ph=document.createElement('div');
@@ -5421,7 +5492,7 @@ function renderSummary(){
     body.appendChild(phd);
     prodRows.sort((a,b)=>b.totV-a.totV).forEach(r=>{
       const el=document.createElement('div');el.className='rtr prod';
-      const pct=r.totV>0?Math.round(r.totM/r.totV*100):0;
+      const pct=r.totLiq>0?Math.round(r.totM/r.totLiq*100):0;
       const mcls=pct>=40?'r-ok':pct>=20?'r-warn':'r-late';
       el.innerHTML=
         `<div style="font-size:12.5px">${r.lbl}</div>`+
