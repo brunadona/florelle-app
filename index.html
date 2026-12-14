@@ -1521,11 +1521,11 @@ function _setPedidosMes(v){
   updateCustoBuque();
 }
 // Horas de trabalho: montagem 6h por peça (mini cúpula 2h) + sílica do pedido (4h: 2h pôr e 2h tirar;
-// só mini cúpula: 1h, meia hora pra cada). Usado só pra mostrar o lucro por hora.
+// só mini cúpula: 1,5h, 1h pôr e meia hora tirar). Usado só pra mostrar o lucro por hora.
 function _horasPedido(prods){
   const ps=prods.filter(p=>p&&p!=='multiplos');
   if(!ps.length)return 0;
-  return ps.reduce((t,p)=>t+(p==='cupulaMini'?2:6),0)+(ps.every(p=>p==='cupulaMini')?1:4);
+  return ps.reduce((t,p)=>t+(p==='cupulaMini'?2:6),0)+(ps.every(p=>p==='cupulaMini')?1.5:4);
 }
 function _custoMaePecas(prods){return prods.reduce((t,p)=>t+((p&&p!=='cupulaMini'&&p!=='multiplos')?CUSTO_MAE_PECA:0),0);}
 function _custoAnuncioPedido(prods){return prods.some(p=>p&&p!=='cupulaMini'&&p!=='multiplos')?ANUNCIO_MES/PEDIDOS_MES_ANUNCIO:0;}
