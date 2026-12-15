@@ -1268,6 +1268,10 @@ body{display:flex;flex-direction:column;overflow:hidden}
           <div id="m-voucher-det" class="hint" style="margin-top:3px"></div>
         </div>
       </div>
+      <div class="frow hidden" id="m-decor-row" style="margin-bottom:8px">
+        <div class="fg"><label class="fl">Decorador(a) — Nome</label><input id="m-decor-nome" type="text" class="fi" placeholder="Nome do(a) decorador(a)"></div>
+        <div class="fg"><label class="fl">Decorador(a) — Telefone</label><input id="m-decor-tel" type="text" class="fi" placeholder="(00) 00000-0000"></div>
+      </div>
       <div class="frow">
         <div class="fg"><label class="fl">Custo total do pedido</label><input id="m-custo" type="text" class="fi" placeholder="R$ 0,00" oninput="_calcMargem()"><div id="m-custo-det" class="hint" style="margin-top:3px"></div><div class="hint" style="margin-top:3px">Anúncio R$ 2.200 ÷ <input id="m-pedidos-mes" type="number" min="1" max="60" inputmode="numeric" style="width:52px;height:24px;text-align:center;border:1px solid var(--bd);border-radius:5px" onchange="_setPedidosMes(this.value)"> pedidos no mês</div></div>
         <div class="fg" id="m-margem-row"><label class="fl">Margem de lucro</label><div id="m-margem-disp" style="font-size:13px;font-weight:600;padding:6px 0">—</div></div>
@@ -1437,7 +1441,7 @@ body{display:flex;flex-direction:column;overflow:hidden}
           <label class="wa-file-btn" title="Anexar arquivo .txt exportado do WhatsApp">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
             Anexar arquivo
-            <input type="file" id="wa-file" accept=".txt,.zip" style="display:none" onchange="waLoadFile(this)">
+            <input type="file" id="wa-file" accept=".txt,.zip,.vcf" style="display:none" onchange="waLoadFile(this)">
           </label>
         </div>
         <textarea id="wa-txt" class="wa-ta" placeholder="Cole aqui o texto exportado do WhatsApp…&#10;&#10;Exemplo:&#10;01/05/2025, 14:30 - Noiva: Olá, vi seu trabalho com os buquês!&#10;01/05/2025, 14:31 - Você: Oi! Pode me contar mais sobre o casamento?&#10;…"></textarea>
@@ -2144,6 +2148,9 @@ function fillForm(b){
   sv2('m-emb-prev',   b.embPrevisao||'');
   sv2('m-valor',      b.valorTotal||'');
   sv2('m-voucher',    VOUCHERS[b.voucher]?b.voucher:'');
+  sv2('m-decor-nome', b.decoradorNome||'');
+  sv2('m-decor-tel',  b.decoradorTel||'');
+  _voucherVis();
   _voucherBase=VOUCHERS[b.voucher]&&b.valorSemVoucher?_parseBRL(b.valorSemVoucher):0;
   _voucherDet();
   sv2('m-origem',     b.origem||'');
@@ -2261,7 +2268,9 @@ function _voucherEdit(){
   const k=_voucherFator();
   if(k<1){const fin=_parseBRL(gv('m-valor'));_voucherBase=fin?Math.round(fin/k):0;_voucherDet();}
 }
+function _voucherVis(){const r=g('m-decor-row');if(r)r.classList.toggle('hidden',gv('m-voucher')!=='decorador');}
 function _voucherChg(){
+  _voucherVis();
   const k=_voucherFator(),atual=_parseBRL(gv('m-valor'));
   if(atual>0){
     const base=_voucherBase||atual;
@@ -2595,6 +2604,8 @@ async function saveModal(){
     embPrevisao:    gv('m-emb-prev'),
     valorTotal:     gv('m-valor').trim(),
     voucher:        VOUCHERS[gv('m-voucher')]?gv('m-voucher'):'',
+    decoradorNome:  gv('m-decor-nome').trim(),
+    decoradorTel:   gv('m-decor-tel').trim(),
     valorSemVoucher:VOUCHERS[gv('m-voucher')]&&_voucherBase?_centsStr(_voucherBase):'',
     origem:         gv('m-origem')||'',
     custoMaterial:  gv('m-custo').trim(),
@@ -6304,6 +6315,18 @@ function openWaImport(){
   setTimeout(()=>{const ta=g('wa-txt');if(ta)ta.focus();},80);
 }
 
+// Contato compartilhado do WhatsApp vem como arquivo .vcf (cartão de contato): lê nome e telefone
+function _waVcfTexto(vcf){
+  const out=[];
+  String(vcf).split(/BEGIN:VCARD/i).slice(1).forEach(c=>{
+    const fn=(c.match(/^FN[^:\r\n]*:(.+)$/im)||[])[1]||'';
+    const tels=[...c.matchAll(/^(?:item\d+\.)?TEL[^:\r\n]*:(.+)$/gim)].map(m=>m[1].trim()).filter(Boolean);
+    const wa=(c.match(/waid=(\d+)/i)||[])[1]||'';
+    const tel=tels[0]||wa;
+    if(fn||tel)out.push('[Contato compartilhado] Nome: '+fn.trim()+' | Telefone: '+tel);
+  });
+  return out.join('\n');
+}
 function waLoadFile(input){
   const file=input.files[0];
   if(!file)return;
@@ -6324,7 +6347,10 @@ function waLoadFile(input){
           if(fn){fn.textContent='Nenhum arquivo .txt encontrado dentro do ZIP.';fn.style.display='';}
           return;
         }
-        const txt=await txtFile.async('string');
+        let txt=await txtFile.async('string');
+        const vcfFiles=Object.values(zip.files).filter(f=>!f.dir&&/\.vcf$/i.test(f.name));
+        let vcfN=0;
+        for(const vf of vcfFiles){const t=_waVcfTexto(await vf.async('string'));if(t){txt+='\n'+t;vcfN++;}}
         sv2('wa-txt',txt);
         g('wa-txt').focus();
         // pega as fotos que vieram junto no export "com mídia" do WhatsApp — antes só o .txt era lido e as mídias do zip eram descartadas
@@ -6343,7 +6369,7 @@ function waLoadFile(input){
           }catch(err){}
         }
         _renderWaImgPrev();
-        if(fn){fn.textContent='📎 '+txtFile.name+' (do ZIP)'+(added?' + '+added+' foto(s)':'');fn.style.display='';}
+        if(fn){fn.textContent='📎 '+txtFile.name+' (do ZIP)'+(added?' + '+added+' foto(s)':'')+(vcfN?' + '+vcfN+' contato(s)':'');fn.style.display='';}
       }catch(err){
         if(fn){fn.textContent='Erro ao abrir o ZIP: '+err.message;fn.style.display='';}
       }
@@ -6354,7 +6380,8 @@ function waLoadFile(input){
 
   const reader=new FileReader();
   reader.onload=function(e){
-    sv2('wa-txt',e.target.result);
+    const _res=/\.vcf$/i.test(file.name)?_waVcfTexto(e.target.result):e.target.result;
+    sv2('wa-txt',(/\.vcf$/i.test(file.name)&&gv('wa-txt')?gv('wa-txt')+'\n':'')+_res);
     if(fn){fn.textContent='📎 '+file.name+' ('+Math.round(file.size/1024)+'KB)';fn.style.display='';}
     g('wa-txt').focus();
   };
@@ -6473,6 +6500,15 @@ function waMergeCadastro(ai,loc){
   return p;
 }
 
+// Instruções extras mandadas junto com a conversa: voucher e contato dos parceiros (cerimonialista,
+// decorador). Vão no texto pra IA do Worker já ler isso sem precisar mexer no Worker.
+const WA_EXTRA_PARCEIROS=`
+--- INSTRUÇÕES EXTRAS (obrigatórias) ---
+Além dos campos acima, inclua no JSON: "voucher" ("cerimonialista", "decorador" ou ""), "decoradorNome" (string) e "decoradorTel" (string).
+- Procure em TODO o texto e em TODAS as imagens: voucher, cupom, "10% de desconto", arte de voucher de parceiro, indicação de cerimonialista ou decorador(a)/floricultura. Se a noiva veio por voucher/indicação de cerimonialista, "voucher"="cerimonialista"; se de decorador(a), "voucher"="decorador". Se não houver nada disso, "voucher"="".
+- Contatos compartilhados no WhatsApp (cartão de contato, linhas "Contato compartilhado", ".vcf", "BEGIN:VCARD", "FN:", "TEL:") e imagens que mostrem nome e telefone do parceiro: leia o NOME e o TELEFONE e preencha "cerimonialista"/"cerimonialTel" (cerimonialista) ou "decoradorNome"/"decoradorTel" (decorador). Telefone no formato "(00) 00000-0000". Nunca confunda o telefone do parceiro com o da noiva.
+- Se só o nome aparecer e o telefone não estiver visível, preencha só o nome e deixe o telefone "". Nunca invente telefone.
+---`;
 async function waAnalyze(){
   const text=(gv('wa-txt')||'').trim();
 
@@ -6486,7 +6522,7 @@ async function waAnalyze(){
 
   try{
     const body={};
-    if(text)body.text=text;
+    body.text=(text?text+'\n':'')+WA_EXTRA_PARCEIROS;
     if(_waImages.length)body.images=_waImages.map(({mediaType,data})=>({mediaType,data}));
     const _local=waParseCadastro(text);
     let parsed,_aiFalhou='';
@@ -6558,6 +6594,10 @@ async function waAnalyze(){
       ov('floresUtilizadas',  parsed.floresUtilizadas);
       ov('cerimonialista',    parsed.cerimonialista);
       ov('cerimonialTel',     parsed.cerimonialTel);
+      ov('decoradorNome',     parsed.decoradorNome);
+      ov('decoradorTel',      parsed.decoradorTel);
+      const _novoVoucher=VOUCHERS[parsed.voucher]&&!merged.voucher?parsed.voucher:'';
+      if(_novoVoucher){merged.voucher=_novoVoucher;merged.valorSemVoucher='';}
       if(parsed.anotacoes){
         merged.anotacoes=merged.anotacoes
           ?(merged.anotacoes+'\n\n'+parsed.anotacoes)
@@ -6589,12 +6629,20 @@ async function waAnalyze(){
         floresUtilizadas:  parsed.floresUtilizadas||'',
         cerimonialista:    parsed.cerimonialista||'',
         cerimonialTel:     parsed.cerimonialTel||'',
+        decoradorNome:     parsed.decoradorNome||'',
+        decoradorTel:      parsed.decoradorTel||'',
+        voucher:           VOUCHERS[parsed.voucher]?parsed.voucher:'',
         anotacoes:      parsed.anotacoes||'',
       });
       g('bdel').classList.add('hidden');
       if(g('bdup'))g('bdup').classList.add('hidden');
     }
     g('ov').classList.remove('hidden');
+    // Voucher lido da conversa/imagem: aplica o desconto uma única vez sobre o valor que veio
+    if(VOUCHERS[gv('m-voucher')]&&!_voucherBase&&_parseBRL(gv('m-valor'))>0){
+      _voucherChg();
+      _showCalToast('Voucher de '+VOUCHERS[gv('m-voucher')].label.toLowerCase()+' lido: '+VOUCHERS[gv('m-voucher')].pct+'% aplicado. Confira o valor total.');
+    }
     if(_aiFalhou)_showCalToast('IA indisponível agora: preenchi só com os dados da ficha ('+_aiFalhou+')');
     cepChg(); // a IA chuta a cidade a partir do CEP — a cidade certa vem do CEP
     // Só sobe as imagens pro Drive depois que a noiva for salva (saveModal chama isso) — antes disso
