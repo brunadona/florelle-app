@@ -1256,7 +1256,17 @@ body{display:flex;flex-direction:column;overflow:hidden}
 
       <!-- Valor total -->
       <div class="frow f1" style="margin-bottom:8px">
-        <div class="fg"><label class="fl">Valor total (R$)</label><input id="m-valor" type="text" class="fi" oninput="pagCalc();updateCustoBuque();_calcMargem()" onchange="_valorTotalEditado()" placeholder="Ex: 1.290,00"></div>
+        <div class="fg"><label class="fl">Valor total (R$)</label><input id="m-valor" type="text" class="fi" oninput="_voucherEdit();pagCalc();updateCustoBuque();_calcMargem()" onchange="_valorTotalEditado()" placeholder="Ex: 1.290,00"></div>
+      </div>
+      <div class="frow f1" style="margin-bottom:8px">
+        <div class="fg"><label class="fl">Voucher de parceiro</label>
+          <select id="m-voucher" class="fi" onchange="_voucherChg()">
+            <option value="">Sem voucher</option>
+            <option value="cerimonialista">Cerimonialista (10% de desconto)</option>
+            <option value="decorador">Decorador(a) (10% de desconto)</option>
+          </select>
+          <div id="m-voucher-det" class="hint" style="margin-top:3px"></div>
+        </div>
       </div>
       <div class="frow">
         <div class="fg"><label class="fl">Custo total do pedido</label><input id="m-custo" type="text" class="fi" placeholder="R$ 0,00" oninput="_calcMargem()"><div id="m-custo-det" class="hint" style="margin-top:3px"></div><div class="hint" style="margin-top:3px">Anúncio R$ 2.200 ÷ <input id="m-pedidos-mes" type="number" min="1" max="60" inputmode="numeric" style="width:52px;height:24px;text-align:center;border:1px solid var(--bd);border-radius:5px" onchange="_setPedidosMes(this.value)"> pedidos no mês</div></div>
@@ -2133,6 +2143,9 @@ function fillForm(b){
   if(g('redoma-preco-row'))g('redoma-preco-row').classList.toggle('hidden',b.produto!=='quadroSobMedida');
   sv2('m-emb-prev',   b.embPrevisao||'');
   sv2('m-valor',      b.valorTotal||'');
+  sv2('m-voucher',    VOUCHERS[b.voucher]?b.voucher:'');
+  _voucherBase=VOUCHERS[b.voucher]&&b.valorSemVoucher?_parseBRL(b.valorSemVoucher):0;
+  _voucherDet();
   sv2('m-origem',     b.origem||'');
   sv2('m-custo',      b.custoMaterial||'');
 
@@ -2228,6 +2241,42 @@ function pecaVis(){
 // está aberto o DOM é a fonte da verdade; ao salvar vira b.multiplosItens (lista de produtos,
 // com repetição) e b.multiplosValores (lista de preços, na mesma ordem).
 const MULTI_PRODUTOS=['cupulaM','cupulaMini','quadro25x30','quadro32x42','quadroMadeira37x40','quadroMadeira40x60','quadroMadeira50x70','quadroSobMedida'];
+// Voucher de parceiro (cerimonialista, decorador): desconta % do Valor total já negociado.
+// O campo Valor total guarda sempre o valor FINAL (já com o voucher); _voucherBase guarda, em
+// centavos, o valor antes do voucher, pra poder trocar de voucher ou tirar sem acumular desconto.
+const VOUCHERS={cerimonialista:{label:'Cerimonialista',pct:10},decorador:{label:'Decorador(a)',pct:10}};
+let _voucherBase=0;
+function _voucherFator(){const v=VOUCHERS[gv('m-voucher')];return v?(100-v.pct)/100:1;}
+function _voucherDet(){
+  const el=g('m-voucher-det');if(!el)return;
+  const v=VOUCHERS[gv('m-voucher')],fin=_parseBRL(gv('m-valor')),k=_voucherFator();
+  if(!v||!fin){el.textContent='';return;}
+  let base=_voucherBase;
+  if(!base||Math.round(base*k)!==fin)base=Math.round(fin/k);
+  const brl=c=>'R$ '+_fmtBRLInput(c/100);
+  el.textContent='Valor negociado '+brl(base)+' − '+v.pct+'% do voucher ('+brl(base-fin)+') = '+brl(fin);
+}
+// Ela digitou o Valor total com voucher ligado: o que ela digitou é o valor final.
+function _voucherEdit(){
+  const k=_voucherFator();
+  if(k<1){const fin=_parseBRL(gv('m-valor'));_voucherBase=fin?Math.round(fin/k):0;_voucherDet();}
+}
+function _voucherChg(){
+  const k=_voucherFator(),atual=_parseBRL(gv('m-valor'));
+  if(atual>0){
+    const base=_voucherBase||atual;
+    _voucherBase=k<1?base:0;
+    sv2('m-valor',_fmtBRLInput(Math.round(base*k)/100));
+    if(radVal('prod')==='multiplos')_multiplosAplicarTotal();
+    updateCustoBuque._lastAutoVal=null;
+    updateCustoBuque();
+    const rows=_getPagRows();
+    if(rows.some(r=>r.pago)){_showCalToast('Voucher aplicado. Tem parcela já paga: confira os valores das parcelas.');}
+    else if(rows.length){rows._wasReserva=!!pagCalc._lastReservaAtiva;g('pag-rows').innerHTML='';pagCalc(rows,true);}
+    setTimeout(_calcMargem,0);
+  }else{_voucherBase=0;}
+  _voucherDet();
+}
 // Preço de tabela (em centavos) de um produto, conforme a forma de pagamento escolhida:
 // cartão parcelado usa o preço "em até 6x"; pix/à vista usa o preço "à vista/3x no pix".
 function _tabelaCents(prod){
@@ -2293,7 +2342,9 @@ function _multiplosAplicarTotal(){
 }
 function _somarMultiplosValores(){
   const soma=_getMultiplosValores().reduce((s,v)=>s+_parseBRL(v),0);
-  sv2('m-valor',_fmtBRLInput(soma/100));
+  const _k=_voucherFator();
+  _voucherBase=_k<1?soma:0;
+  sv2('m-valor',_fmtBRLInput(Math.round(soma*_k)/100));
   updateCustoBuque._lastAutoVal=gv('m-valor');
 }
 function _multiplosChg(){_multiplosAplicarTotal();updateCustoBuque();}
@@ -2543,6 +2594,8 @@ async function saveModal(){
     embPedida:      radVal('embPedida'),
     embPrevisao:    gv('m-emb-prev'),
     valorTotal:     gv('m-valor').trim(),
+    voucher:        VOUCHERS[gv('m-voucher')]?gv('m-voucher'):'',
+    valorSemVoucher:VOUCHERS[gv('m-voucher')]&&_voucherBase?_centsStr(_voucherBase):'',
     origem:         gv('m-origem')||'',
     custoMaterial:  gv('m-custo').trim(),
     _updatedAt:     Date.now(),
@@ -4627,10 +4680,13 @@ function updateCustoBuque(force){
       const sugCents=_parseBRL(sug);
       const totalCents=sugCents+(pecasCount*PRECO_PECA_ADICIONAL*100);
       const _newVal=_fmtBRLInput(totalCents/100);
-      sv2('m-valor',_newVal);
+      const _k=_voucherFator();
+      _voucherBase=_k<1?totalCents:0;
+      sv2('m-valor',_k<1?_fmtBRLInput(Math.round(totalCents*_k)/100):_newVal);
       updateCustoBuque._lastAutoVal=_newVal;
     }
   }
+  _voucherDet();
   _renderMultiplosResumo();
   setTimeout(pagCalc,0);setTimeout(_calcMargem,0);
 }
