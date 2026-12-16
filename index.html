@@ -1578,6 +1578,10 @@ function _parcelasDe(b){
 }
 // Recalcula UMA vez o custo dos pedidos salvos com regra antiga (sem mãe/anúncio), todos do mesmo jeito.
 const CUSTO_REGRA=2;
+// Noivas com casamento em novembro/2026 não tiveram a ajuda da mãe.
+function _ajudaMaeDescontar(dataCasamento,prods){
+  return String(dataCasamento||'').startsWith('2026-11')?_custoMaePecas(prods):0;
+}
 function _migrateCusto(){
   let changed=false;
   DATA.forEach(b=>{
@@ -1585,7 +1589,7 @@ function _migrateCusto(){
     const pecas=b.produto==='multiplos'?(b.multiplosItens||[]):[b.produto];
     if(!pecas.length||!pecas.every(p=>p&&p!=='multiplos'&&Object.prototype.hasOwnProperty.call(PRECO_SUGERIDO,p)))return;
     const rp=_parseBRL(b.redomaPreco||'');
-    const c=calcCustoBuque(b.produto,b.produto==='quadroSobMedida'&&rp>0?rp/100:null,b.multiplosItens||[],b.formaPagamento);
+    const c=calcCustoBuque(b.produto,b.produto==='quadroSobMedida'&&rp>0?rp/100:null,b.multiplosItens||[],b.formaPagamento)-_ajudaMaeDescontar(b.dataCasamento,pecas);
     b.custoMaterial=_fmtBRLInput(c);
     b.custoRegra=CUSTO_REGRA;
     changed=true;
@@ -4698,10 +4702,12 @@ function updateCustoBuque(force){
   if(!produto){setTimeout(_calcMargem,0);return;}
   const _rpRaw=_parseBRL(gv('m-redoma-preco'));
   const redomaOverride=produto==='quadroSobMedida'&&_rpRaw>0?_rpRaw/100:null;
-  const custo=calcCustoBuque(produto,redomaOverride,_getMultiplosItens(),radVal('pag'));
+  const _alvosMae=produto==='multiplos'?_getMultiplosItens():[produto];
+  const _semMae=_ajudaMaeDescontar(gv('m-cas'),_alvosMae);
+  const custo=calcCustoBuque(produto,redomaOverride,_getMultiplosItens(),radVal('pag'))-_semMae;
   sv2('m-custo',_fmtBRLInput(custo));
   const _alvosDet=produto==='multiplos'?_getMultiplosItens():[produto];
-  const _mae=_custoMaePecas(_alvosDet),_anu=_custoAnuncioPedido(_alvosDet),_detEl=g('m-custo-det');
+  const _mae=_custoMaePecas(_alvosDet)-_semMae,_anu=_custoAnuncioPedido(_alvosDet),_detEl=g('m-custo-det');
   if(_detEl)_detEl.textContent='Material '+fmtBRL(custo-_mae-_anu)+(_mae?' + mãe '+fmtBRL(_mae):'')+(_anu?' + anúncio '+fmtBRL(_anu):'');
   const _curVal=gv('m-valor').trim();
   // force=true (troca de produto): sempre atualiza pro preço sugerido do produto novo.
