@@ -1567,6 +1567,32 @@ function _fatorCartao(prod){
 function _liquidoCents(cobradoCents,prod,forma){
   return forma==='cartao'?Math.round(cobradoCents*_fatorCartao(prod)):cobradoCents;
 }
+// Cartão: quando o que o cliente pagou (reserva + parcelas) é MAIOR que o valor do pedido, o valor
+// lançado já é o que entra pra ela (a taxa ficou por cima), então não desconta a taxa de novo.
+function _valorJaLiquido(valor,parcelas){
+  const soma=(parcelas||[]).reduce((t,p)=>t+_parseBRL(p.valor||''),0);
+  return valor>0&&soma/100>valor+0.009;
+}
+function _parcelasDe(b){
+  return [...(b.reserva&&b.reserva.ativa?[b.reserva]:[]),...(b.pagamentos||[])];
+}
+// Recalcula UMA vez o custo dos pedidos salvos com regra antiga (sem mãe/anúncio), todos do mesmo jeito.
+const CUSTO_REGRA=2;
+function _migrateCusto(){
+  let changed=false;
+  DATA.forEach(b=>{
+    if(b.custoRegra===CUSTO_REGRA||b.etapa==='cancelado')return;
+    const pecas=b.produto==='multiplos'?(b.multiplosItens||[]):[b.produto];
+    if(!pecas.length||!pecas.every(p=>p&&p!=='multiplos'&&Object.prototype.hasOwnProperty.call(PRECO_SUGERIDO,p)))return;
+    const rp=_parseBRL(b.redomaPreco||'');
+    const c=calcCustoBuque(b.produto,b.produto==='quadroSobMedida'&&rp>0?rp/100:null,b.multiplosItens||[],b.formaPagamento);
+    b.custoMaterial=_fmtBRLInput(c);
+    b.custoRegra=CUSTO_REGRA;
+    changed=true;
+  });
+  // só grava no aparelho: enviar pra nuvem aqui poderia bloquear a leitura de dados mais novos.
+  if(changed)_persistData();
+}
 const PAGLABEL={pixAVista:'Pix à vista',pix3x:'Pix parcelado',cartao:'Cartão'};
 const EMBLABEL={naoEncomendada:'À encomendar',encomendada:'Encomendada',emMaos:'Em mãos'};
 const EMBDOT={naoEncomendada:'pk-no',encomendada:'pk-or',emMaos:'pk-ok'};
@@ -2072,7 +2098,7 @@ function _calcMargem(){
   const forma=radVal('pag');
   const prod=radVal('prod');
   let liq=vt;
-  if(forma==='cartao'){
+  if(forma==='cartao'&&!_valorJaLiquido(vt,_getPagRows())){
     if(prod==='multiplos'){
       // várias peças: cada uma com o seu fator, na proporção do preço de catálogo parcelado
       const itens=_getMultiplosItens();
@@ -2084,7 +2110,7 @@ function _calcMargem(){
   const margem=liq-cu;
   const pct=liq>0?Math.round((margem/liq)*100):0;
   const horas=_horasPedido(prod==='multiplos'?_getMultiplosItens():[prod]);
-  elDisp.textContent=fmtBRL(margem)+' ('+pct+'%)'+(horas?' · '+fmtBRL(margem/horas)+' por hora':'')+(forma==='cartao'?' · já sem a taxa do cartão':'');
+  elDisp.textContent=fmtBRL(margem)+' ('+pct+'%)'+(horas?' · '+fmtBRL(margem/horas)+' por hora':'')+(forma==='cartao'?(_valorJaLiquido(vt,_getPagRows())?' · valor lançado já sem a taxa':' · já sem a taxa do cartão'):'');
   elDisp.style.color=margem>=0?'#2a7a2a':'#B03420';
 }
 
@@ -2609,6 +2635,7 @@ async function saveModal(){
     valorSemVoucher:VOUCHERS[gv('m-voucher')]&&_voucherBase?_centsStr(_voucherBase):'',
     origem:         gv('m-origem')||'',
     custoMaterial:  gv('m-custo').trim(),
+    custoRegra:     CUSTO_REGRA,
     _updatedAt:     Date.now(),
     reserva:(()=>{
       const resAtiva=radVal('reservaAtiva')==='sim';
@@ -5589,7 +5616,7 @@ function renderSummary(){
     const totV=bs.reduce((s,b)=>s+calcValor(b),0);
     const totC=bs.reduce((s,b)=>s+calcCustoBuque(pk,null,b.multiplosItens||[],b.formaPagamento),0);
     // no cartão ela recebe o valor à vista: o lucro é sobre o que entra de fato
-    const totLiq=bs.reduce((s,b)=>s+(b.formaPagamento==='cartao'?calcValor(b)*_fatorCartao(pk):calcValor(b)),0);
+    const totLiq=bs.reduce((s,b)=>s+(b.formaPagamento==='cartao'&&!_valorJaLiquido(calcValor(b),_parcelasDe(b))?calcValor(b)*_fatorCartao(pk):calcValor(b)),0);
     const totM=totLiq-totC;
     return{pk,lbl:PLABEL[pk],qt:bs.length,totV,totLiq,totM};
   }).filter(Boolean);
@@ -5974,6 +6001,7 @@ async function _cloudPull(){
     _pushHistorySnapshot(DATA,true); // guarda o estado atual antes de substituir, por segurança
     DATA=d;
     _migratePagIds();
+    _migrateCusto();
     try{localStorage.setItem('florelle_v3',JSON.stringify(DATA));}catch{}
     renderAll();
   }catch{}
@@ -5994,6 +6022,7 @@ async function _cloudInit(){
       _pushHistorySnapshot(DATA,true); // guarda o estado atual antes de substituir, por segurança
       DATA=d;
       _migratePagIds();
+      _migrateCusto();
       try{localStorage.setItem('florelle_v3',JSON.stringify(DATA));}catch{}
       renderAll();
     } else if(DATA.length){
@@ -7186,7 +7215,7 @@ async function _processPendingConfirms(){
 }
 
 function _bootApp(){
-  load();loadInv();renderAll();updInvBadge();updTvBadge();
+  load();loadInv();_migrateCusto();renderAll();updInvBadge();updTvBadge();
   const _si=g('si');if(_si)_si.value=''; // limpa campo de busca (evita autocomplete do browser)
   _cloudInit(); // sync automático via Worker — sem autenticação
   syncInit();   // auth Google para anexos e calendário
