@@ -1245,6 +1245,7 @@ body{display:flex;flex-direction:column;overflow:hidden}
           <div class="fg" style="flex:0 0 140px"><label class="fl">Nº de parcelas</label><input id="m-cartao-n" type="number" min="1" max="24" class="fi" placeholder="Ex: 10" oninput="pagCalc()"></div>
           <div class="fg"><label class="fl">Valor da parcela (R$)</label><input id="m-cartao-vp" type="text" class="fi" placeholder="Ex: 159,00" oninput="pagCalc()"></div>
         </div>
+        <div class="fg" style="margin-top:8px"><label class="fl">Você recebe (R$)</label><input id="m-liquido" type="text" class="fi" placeholder="Valor à vista que cai pra você" oninput="_liqManual=!!this.value.trim();_liqAuto()"><div style="font-size:11px;color:var(--txl);margin-top:3px">O contrato mostra o que a cliente paga. O financeiro conta este valor.</div></div>
       </div>
 
       <!-- Parcelas pix parcelado -->
@@ -1576,6 +1577,43 @@ function _valorJaLiquido(valor,parcelas){
 function _parcelasDe(b){
   return [...(b.reserva&&b.reserva.ativa?[b.reserva]:[]),...(b.pagamentos||[])];
 }
+// ── CARTÃO: o que a cliente PAGA (vai no contrato) x o que CAI pra Bruna (vai no financeiro) ──
+// Fator à vista/parcelado das peças do pedido (várias peças: média ponderada pelos preços de tabela).
+function _fatorCartaoB(b){
+  const itens=b.produto==='multiplos'?(b.multiplosItens||[]):[b.produto];
+  let a=0,p=0;
+  itens.forEach(k=>{const pa=PRECO_SUGERIDO[k],pp=PRECO_SUGERIDO_PARC[k];if(pa&&pp){a+=_parseBRL(pa);p+=_parseBRL(pp);}});
+  return a>0&&p>0?a/p:FATOR_CARTAO_PADRAO;
+}
+// Quanto a cliente paga no total (centavos): o valor do pedido ou, se as parcelas somam mais, a soma delas.
+function _clientePagaCents(b){
+  const vt=Math.round(calcValor(b)*100);
+  if(b.formaPagamento!=='cartao')return vt;
+  const soma=_parcelasDe(b).reduce((t,p)=>t+_parseBRL(p.valor||''),0);
+  return Math.max(vt,soma);
+}
+// Quanto cai pra ela (reais). Cartão: o valor à vista. Se ela digitou "Você recebe" no pedido, vale o digitado.
+function calcRecebe(b){
+  const vt=calcValor(b);
+  if(b.formaPagamento!=='cartao')return vt;
+  const man=_parseBRL(b.valorLiquido||'');
+  if(man>0)return man/100;
+  if(!(vt>0))return vt;
+  if(_valorJaLiquido(vt,_parcelasDe(b)))return vt;
+  return Math.round(vt*100*_fatorCartaoB(b))/100;
+}
+// Fração do que a cliente paga que cai pra ela (1 fora do cartão). Aplicada em cada parcela do financeiro.
+function _kRecebe(b){
+  if(b.formaPagamento!=='cartao')return 1;
+  const cp=_clientePagaCents(b)/100,net=calcRecebe(b);
+  return cp>0&&net>0?Math.min(1,net/cp):1;
+}
+// Valor que aparece no CONTRATO: o que a cliente paga de fato (no cartão pode ser maior que o valor lançado).
+function _valorContratoStr(valorStr,forma,rows){
+  if(forma!=='cartao')return valorStr;
+  const soma=(rows||[]).reduce((t,p)=>t+_parseBRL(p.valor||''),0);
+  return soma>_parseBRL(valorStr)?_centsStr(soma):valorStr;
+}
 // Recalcula UMA vez o custo dos pedidos salvos com regra antiga (sem mãe/anúncio), todos do mesmo jeito.
 const CUSTO_REGRA=2;
 // Noivas com casamento em novembro/2026 não tiveram a ajuda da mãe.
@@ -1784,7 +1822,7 @@ function buildCol(col){
   wrap.className='kcol'+(col.id==='cancelado'?' muted':'');
   wrap.dataset.col=col.id;
 
-  const colTotal=cards.reduce((s,b)=>s+calcValor(b),0);
+  const colTotal=cards.reduce((s,b)=>s+calcRecebe(b),0);
   const hd=document.createElement('div');
   hd.className='kch';
   hd.style.borderTop=`3px solid ${col.color}`;
@@ -1862,8 +1900,8 @@ function buildCard(b,acc){
     pill=`<span class="dpill ${cls}">${lbl}</span>`;
   }
   // Valor em aberto
-  const _totPago=((b.pagamentos||[]).filter(p=>p.pago).reduce((s,p)=>s+_parseBRL(p.valor)/100,0))+(b.reserva?.ativa&&b.reserva.paga?_parseBRL(b.reserva.valor)/100:0);
-  const _totValor=calcValor(b);
+  const _totPago=(((b.pagamentos||[]).filter(p=>p.pago).reduce((s,p)=>s+_parseBRL(p.valor)/100,0))+(b.reserva?.ativa&&b.reserva.paga?_parseBRL(b.reserva.valor)/100:0))*_kRecebe(b);
+  const _totValor=calcRecebe(b);
   const _aberto=_totValor-_totPago;
 
   const due=(b.lembretes||[]).filter(r=>!r.done&&r.data&&daysTo(r.data)<=0).length;
@@ -2194,6 +2232,7 @@ function fillForm(b){
   g('cartao-parcelas').style.display=b.formaPagamento==='cartao'?'':'none';
   sv2('m-cartao-n',   b.cartaoNParcelas!=null?String(b.cartaoNParcelas):'');
   sv2('m-cartao-vp',  b.cartaoValorParcela||'');
+  _liqManual=!!b.valorLiquido;sv2('m-liquido',b.valorLiquido||'');
   g('pix-parcelas').style.display=b.formaPagamento==='pix3x'?'':'none';
   sv2('m-pix-n',      String(b.pixNParcelas||3));
   setRad('rep',       b.autorizaReposicao||'');
@@ -2617,6 +2656,7 @@ async function saveModal(){
     formaPagamento: radVal('pag'),
     cartaoNParcelas: radVal('pag')==='cartao'?(parseInt(gv('m-cartao-n'))||null):null,
     cartaoValorParcela: radVal('pag')==='cartao'?gv('m-cartao-vp').trim():'',
+    valorLiquido: radVal('pag')==='cartao'&&_liqManual?gv('m-liquido').trim():'',
     pixNParcelas: radVal('pag')==='pix3x'?(parseInt(gv('m-pix-n'))||3):null,
     autorizaReposicao:radVal('rep'),
     pecasAdicionais:pecas,
@@ -2830,7 +2870,7 @@ function _buildContratoHTML(){
   const flores    = gv('m-flores').trim()||'';
   const cerimNome = gv('m-cerim-nome').trim()||'';
   const cerimTel  = gv('m-cerim-tel').trim()||'';
-  const valor     = gv('m-valor').trim()||'';
+  const valor     = _valorContratoStr(gv('m-valor').trim()||'',radVal('pag'),_getPagRows());
   const rep       = radVal('rep');
   const produto   = radVal('prod');
   const pecas     = Array.from(document.querySelectorAll('input[name="pecas"]:checked')).map(c=>c.value);
@@ -2886,7 +2926,7 @@ async function enviarAssinar(){
     const flores=gv('m-flores').trim()||'';
     const cerimNome=gv('m-cerim-nome').trim()||'';
     const cerimTel=gv('m-cerim-tel').trim()||'';
-    const valor=gv('m-valor').trim()||'';
+    const valor=_valorContratoStr(gv('m-valor').trim()||'',radVal('pag'),_getPagRows());
     const rep=radVal('rep');
     const produto=radVal('prod');
     const pecas=Array.from(document.querySelectorAll('input[name="pecas"]:checked')).map(c=>c.value);
@@ -3808,7 +3848,7 @@ function gerarContrato(){
   const flores    = gv('m-flores').trim()||'';
   const cerimNome = gv('m-cerim-nome').trim()||'';
   const cerimTel  = gv('m-cerim-tel').trim()||'';
-  const valor     = gv('m-valor').trim()||'';
+  const valor     = _valorContratoStr(gv('m-valor').trim()||'',radVal('pag'),_getPagRows());
   const rep       = radVal('rep');
   const produto   = radVal('prod');
   const pecas     = Array.from(document.querySelectorAll('input[name="pecas"]:checked')).map(c=>c.value);
@@ -4130,6 +4170,19 @@ function pagCalc(preload,forceRecalcValor){
   _recalcLast(-1);
   syncAutoRems();
   pagCalc._lastReservaAtiva=reservaAtiva;
+  _liqAuto();
+}
+
+// "Você recebe" (cartão): enquanto ela não digitar um valor, mostra o à vista calculado pelo pedido.
+let _liqManual=false;
+function _liqAuto(){
+  const el=g('m-liquido');if(!el||_liqManual)return;
+  if(radVal('pag')!=='cartao'){el.value='';return;}
+  const rows=_getPagRows(),resAtiva=radVal('reservaAtiva')==='sim';
+  const tmp={formaPagamento:'cartao',produto:radVal('prod'),multiplosItens:radVal('prod')==='multiplos'?_getMultiplosItens():[],valorTotal:gv('m-valor').trim(),
+    reserva:resAtiva&&rows.length?{ativa:true,valor:rows[0].valor}:{ativa:false},pagamentos:resAtiva?rows.slice(1):rows};
+  const v=calcRecebe(tmp);
+  el.value=v>0?_fmtBRLInput(v):'';
 }
 
 function _recalcLast(editedIdx){
@@ -4391,7 +4444,7 @@ function exportCSV(){
   if(mesFiltro)filtered=filtered.filter(b=>(b.dataCasamento||'').startsWith(mesFiltro));
   if(srch){const q=srch.toLowerCase();filtered=filtered.filter(b=>(_nomeDisp(b)||'').toLowerCase().includes(q)||(b.cidade||'').toLowerCase().includes(q));}
   if(_pagAtrFiltro)filtered=filtered.filter(b=>{
-    const vt=calcValor(b);const rec=_calcRecebido(b);const ab=vt-rec;
+    const vt=calcRecebe(b);const rec=_calcRecebido(b);const ab=vt-rec;
     if(ab<0.5||b.etapa==='cancelado'||b.etapa==='entregue')return false;
     const ps=(b.pagamentos||[]).filter(p=>!p.pago&&p.data);
     return ps.some(p=>p.data<today());
@@ -4401,7 +4454,7 @@ function exportCSV(){
     b.dataCasamento?fmt(b.dataCasamento):'',
     PLABEL[b.produto]||b.produto||'',
     PAGLABEL[b.formaPagamento]||'',
-    calcValor(b).toFixed(2).replace('.',','),
+    calcRecebe(b).toFixed(2).replace('.',','),
     _calcRecebido(b).toFixed(2).replace('.',','),
     _calcAReceber(b).toFixed(2).replace('.',','),
     b.telefone||'', b.cidade||'', b.cerimonialista||'',
@@ -5320,7 +5373,7 @@ function _totalParcelas(b){
 }
 function _calcBase(b){
   // Usa valorTotal se cadastrado, senão usa soma das parcelas
-  const v=calcValor(b);
+  const v=calcRecebe(b);
   return v>0?v:_totalParcelas(b);
 }
 function _calcRecebido(b){
@@ -5328,7 +5381,7 @@ function _calcRecebido(b){
   const res=b.reserva||{};
   if(res.ativa&&res.paga&&res.valor)t+=_parseBRL(res.valor);
   (b.pagamentos||[]).forEach(p=>{if(p.pago&&p.valor)t+=_parseBRL(p.valor);});
-  const tReais=t/100; // _parseBRL retorna centavos
+  const tReais=t/100*_kRecebe(b); // _parseBRL retorna centavos; no cartão só conta o que cai pra ela
   const base=_calcBase(b);
   return base>0?Math.min(tReais,base):tReais;
 }
@@ -5343,21 +5396,21 @@ function _renderFinSummary(){
   const t=today(),mes=t.slice(0,7);
   let totC=0,totR=0,totA=0,recMes=0,arecMes=0,venc=0;
   ativas.forEach(b=>{
-    totC+=calcValor(b);totR+=_calcRecebido(b);totA+=_calcAReceber(b);
+    const kk=_kRecebe(b);totC+=calcRecebe(b);totR+=_calcRecebido(b);totA+=_calcAReceber(b);
     const res=b.reserva||{};
     if(res.ativa&&res.valor){
-      if(res.paga&&res.data&&res.data.startsWith(mes))recMes+=_parseBRL(res.valor)/100;
+      if(res.paga&&res.data&&res.data.startsWith(mes))recMes+=_parseBRL(res.valor)/100*kk;
       if(!res.paga&&res.data){
-        if(res.data.startsWith(mes))arecMes+=_parseBRL(res.valor)/100;
-        if(res.data<t)venc+=_parseBRL(res.valor)/100;
+        if(res.data.startsWith(mes))arecMes+=_parseBRL(res.valor)/100*kk;
+        if(res.data<t)venc+=_parseBRL(res.valor)/100*kk;
       }
     }
     (b.pagamentos||[]).forEach(p=>{
       if(!p.valor)return;
-      if(p.pago&&p.data&&p.data.startsWith(mes))recMes+=_parseBRL(p.valor)/100;
+      if(p.pago&&p.data&&p.data.startsWith(mes))recMes+=_parseBRL(p.valor)/100*kk;
       if(!p.pago&&p.data){
-        if(p.data.startsWith(mes))arecMes+=_parseBRL(p.valor)/100;
-        if(p.data<t)venc+=_parseBRL(p.valor)/100;
+        if(p.data.startsWith(mes))arecMes+=_parseBRL(p.valor)/100*kk;
+        if(p.data<t)venc+=_parseBRL(p.valor)/100*kk;
       }
     });
   });
@@ -5392,7 +5445,7 @@ function _renderFinDetail(){
   hd.innerHTML='<span>Noiva</span><span>Recebido</span><span>A receber</span><span>Total</span><span>Status</span>';
   el.appendChild(hd);
   ativas.forEach(b=>{
-    const rec=_calcRecebido(b),arec=_calcAReceber(b),tot=calcValor(b);
+    const rec=_calcRecebido(b),arec=_calcAReceber(b),tot=calcRecebe(b);
     const pct=tot>0?Math.round(rec/tot*100):0;
     let status='Em dia',cls='r-ok';
     if(_pagAllPaid(b)){status='Pago';cls='r-ok';}
@@ -5428,7 +5481,7 @@ function renderProdRelatorio(){
     const k=PLABEL[b.produto]||b.produto||'(sem produto)';
     if(!map[k])map[k]={count:0,total:0};
     map[k].count++;
-    map[k].total+=calcValor(b);
+    map[k].total+=calcRecebe(b);
   });
   const rows=Object.entries(map).sort((a,b)=>b[1].total-a[1].total);
   if(!rows.length){body.innerHTML='<div class="tv-empty">Sem dados.</div>';return;}
@@ -5538,7 +5591,7 @@ function renderFinancial(){
     el.innerHTML=
       `<div><div class="r-nm">${esc(_nomeDisp(b))}</div><div class="r-sub">${ETLBL[b.etapa]||b.etapa} · ${b.dataCasamento?fmt(b.dataCasamento):'s/ data'}</div></div>`+
       `<div><div style="font-size:12.5px">${pag}</div><div class="r-sub">${dt}</div></div>`+
-      `<div class="r-val">${b.valorTotal?fmtBRL(calcValor(b)):'—'}</div>`+
+      `<div class="r-val">${b.valorTotal?fmtBRL(calcRecebe(b)):'—'}</div>`+
       `<span class="r-pill ${cls}">${lbl}</span>`;
     body.appendChild(el);
   });
@@ -5582,7 +5635,7 @@ function renderSummary(){
   const ativos=DATA.filter(b=>b.etapa!=='cancelado');
   let totPrev=0,totVenc=0,totPend=0,totIndef=0;
   ativos.forEach(b=>{
-    const v=calcValor(b);totPrev+=v;
+    const v=calcRecebe(b);totPrev+=v;
     if(_pagAllPaid(b)){totVenc+=v;return;}
     const nextDt=_pagNextDate(b);
     if(!nextDt){totIndef+=v;return;}
@@ -5622,7 +5675,7 @@ function renderSummary(){
     const totV=bs.reduce((s,b)=>s+calcValor(b),0);
     const totC=bs.reduce((s,b)=>s+calcCustoBuque(pk,null,b.multiplosItens||[],b.formaPagamento),0);
     // no cartão ela recebe o valor à vista: o lucro é sobre o que entra de fato
-    const totLiq=bs.reduce((s,b)=>s+(b.formaPagamento==='cartao'&&!_valorJaLiquido(calcValor(b),_parcelasDe(b))?calcValor(b)*_fatorCartao(pk):calcValor(b)),0);
+    const totLiq=bs.reduce((s,b)=>s+calcRecebe(b),0);
     const totM=totLiq-totC;
     return{pk,lbl:PLABEL[pk],qt:bs.length,totV,totLiq,totM};
   }).filter(Boolean);
@@ -6778,8 +6831,8 @@ function _renderProjecaoCaixa(){
     const nome=_nomeDisp(b);
     const all=[];
     const res=b.reserva||{};
-    if(res.ativa&&!res.paga&&res.valor&&res.data)all.push({data:res.data,val:_parseBRL(res.valor)/100,lbl:'Reserva'});
-    (b.pagamentos||[]).forEach((p,i)=>{if(!p.pago&&p.valor&&p.data)all.push({data:p.data,val:_parseBRL(p.valor)/100,lbl:`Parcela ${i+1}`});});
+    if(res.ativa&&!res.paga&&res.valor&&res.data)all.push({data:res.data,val:_parseBRL(res.valor)/100*_kRecebe(b),lbl:'Reserva'});
+    (b.pagamentos||[]).forEach((p,i)=>{if(!p.pago&&p.valor&&p.data)all.push({data:p.data,val:_parseBRL(p.valor)/100*_kRecebe(b),lbl:`Parcela ${i+1}`});});
     all.forEach(({data,val,lbl})=>{
       if(data<=t)return; // já vencido, não projetar
       if(data<=d30){v30+=val;itens30.push(`${nome} — ${lbl}`);}
@@ -6994,8 +7047,8 @@ function _renderMetaProg(){
   let recMes=0;
   DATA.filter(b=>b.etapa!=='cancelado').forEach(b=>{
     const res=b.reserva||{};
-    if(res.ativa&&res.paga&&res.valor&&res.data?.startsWith(mes))recMes+=_parseBRL(res.valor)/100;
-    (b.pagamentos||[]).forEach(p=>{if(p.pago&&p.valor&&p.data?.startsWith(mes))recMes+=_parseBRL(p.valor)/100;});
+    if(res.ativa&&res.paga&&res.valor&&res.data?.startsWith(mes))recMes+=_parseBRL(res.valor)/100*_kRecebe(b);
+    (b.pagamentos||[]).forEach(p=>{if(p.pago&&p.valor&&p.data?.startsWith(mes))recMes+=_parseBRL(p.valor)/100*_kRecebe(b);});
   });
   if(!meta){prog.style.width='0%';lbl.textContent='';wrap.style.display='none';return;}
   wrap.style.display='';
