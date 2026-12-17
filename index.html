@@ -6987,15 +6987,46 @@ function _hjCasamentos(){
   const nomes=cas.map(b=>_nomeDisp(b)).join(', ');
   _showCalToast(`${cas.length} casamentos esta semana: ${nomes}`);
 }
-function _hjPagamentos(){
+// Lista TODAS as noivas com pagamento em atraso (nome, o que venceu, valor, dias), mais antigas primeiro.
+// Toque numa linha abre a ficha da noiva.
+function _pagAtrasados(){
   const t=today();
-  const atr=DATA.filter(b=>b.etapa!=='cancelado'&&(
-    (b.pagamentos||[]).some(p=>!p.pago&&p.data&&p.data<t)||
-    (b.reserva?.ativa&&!b.reserva.paga&&b.reserva.data&&b.reserva.data<t)
-  ));
-  if(atr.length===1){openModal(atr[0].id);return;}
-  _showCalToast(`Pagamentos em atraso: ${atr.slice(0,4).map(b=>_nomeDisp(b)).join(', ')}${atr.length>4?` +${atr.length-4} mais`:''}`);
+  return DATA.filter(b=>b.etapa!=='cancelado').map(b=>{
+    const itens=[];
+    const res=b.reserva||{};
+    if(res.ativa&&!res.paga&&res.data&&res.data<t)itens.push({lbl:'Reserva',data:res.data,cents:_parseBRL(res.valor||'')});
+    (b.pagamentos||[]).forEach((p,i,arr)=>{if(!p.pago&&p.data&&p.data<t)itens.push({lbl:arr.length>1?(i+1)+'ª parcela':'Pagamento',data:p.data,cents:_parseBRL(p.valor||'')});});
+    if(!itens.length)return null;
+    itens.sort((a,b2)=>a.data<b2.data?-1:1);
+    return{b,itens,mais:itens[0].data,total:itens.reduce((x,it)=>x+it.cents,0)};
+  }).filter(Boolean).sort((a,b2)=>a.mais<b2.mais?-1:1);
 }
+function _hjPagamentos(){
+  const lista=_pagAtrasados();
+  if(!lista.length){_showCalToast('Nenhum pagamento em atraso.');return;}
+  if(lista.length===1){openModal(lista[0].b.id);return;}
+  const t=today();
+  const totalGeral=lista.reduce((x,r)=>x+r.total,0);
+  const linhas=lista.map(r=>{
+    const dias=Math.max(0,Math.round((new Date(t+'T00:00:00')-new Date(r.mais+'T00:00:00'))/86400000));
+    const det=r.itens.map(it=>esc(it.lbl)+' R$ '+_centsStr(it.cents)+' ('+fmt(it.data)+')').join(' · ');
+    return '<div onclick="_pagAtrFechar();openModal(\''+esc(r.b.id)+'\')" style="padding:12px 14px;border-bottom:1px solid var(--bd);cursor:pointer">'+
+      '<div style="display:flex;justify-content:space-between;gap:10px;align-items:baseline"><b style="font-size:15px">'+esc(_nomeDisp(r.b))+'</b><span style="color:#B03420;font-weight:600;white-space:nowrap">R$ '+_centsStr(r.total)+'</span></div>'+
+      '<div style="font-size:12px;color:var(--txl);margin-top:3px">'+det+'</div>'+
+      '<div style="font-size:11.5px;color:#B03420;margin-top:2px">'+dias+' dia'+(dias===1?'':'s')+' de atraso · '+esc(ETLBL[r.b.etapa]||r.b.etapa||'')+'</div></div>';
+  }).join('');
+  _pagAtrFechar();
+  const ov=document.createElement('div');
+  ov.id='pag-atr-ov';
+  ov.style.cssText='position:fixed;inset:0;background:rgba(40,36,30,.45);z-index:99990;display:flex;align-items:flex-end;justify-content:center';
+  ov.onclick=e=>{if(e.target===ov)_pagAtrFechar();};
+  ov.innerHTML='<div style="background:var(--wh,#fff);width:100%;max-width:560px;max-height:85vh;display:flex;flex-direction:column;border-radius:18px 18px 0 0;font-family:\'DM Sans\',sans-serif">'+
+    '<div style="padding:14px 16px;border-bottom:1px solid var(--bd);display:flex;justify-content:space-between;align-items:center"><div><b style="font-size:16px">💸 '+lista.length+' pagamentos em atraso</b><div style="font-size:12px;color:var(--txl)">Total a cobrar: R$ '+_centsStr(totalGeral)+'</div></div>'+
+    '<button onclick="_pagAtrFechar()" style="border:none;background:none;font-size:26px;line-height:1;cursor:pointer;color:var(--txl)" aria-label="Fechar">×</button></div>'+
+    '<div style="overflow-y:auto;-webkit-overflow-scrolling:touch">'+linhas+'</div></div>';
+  document.body.appendChild(ov);
+}
+function _pagAtrFechar(){const o=g('pag-atr-ov');if(o)o.remove();}
 
 /* ── ETAPA HISTORY TIMELINE ─────────────────── */
 function _renderEtapaHist(b){
