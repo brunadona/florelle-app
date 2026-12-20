@@ -6787,15 +6787,30 @@ function _waB64(ab){
   for(let i=0;i<u.length;i+=0x8000)s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));
   return btoa(s);
 }
+let _WA_AUDIO_TIMEOUT_MS=60000;         // uma chamada que não responde não pode travar a análise
 async function _waTranscreverParte(b64){
-  const resp=await fetch('https://florelle.brunadonaa.workers.dev/transcribe',{
-    method:'POST',
-    headers:_wkHeaders({'Content-Type':'application/json'}),
-    body:JSON.stringify({audio:b64})
-  });
-  let d={};try{d=await resp.json();}catch{}
-  if(!resp.ok||d.error){const e=new Error(d.error||('Erro '+resp.status));e.status=resp.status;throw e;}
-  return String(d.text||'').trim();
+  const ctl=new AbortController();
+  const timer=setTimeout(()=>ctl.abort(),_WA_AUDIO_TIMEOUT_MS);
+  try{
+    const resp=await fetch('https://florelle.brunadonaa.workers.dev/transcribe',{
+      method:'POST',
+      headers:_wkHeaders({'Content-Type':'application/json'}),
+      body:JSON.stringify({audio:b64}),
+      signal:ctl.signal
+    });
+    let d={};try{d=await resp.json();}catch{}
+    if(!resp.ok||d.error){
+      // 404/501: o Worker ainda não tem a rota de transcrição (ou falta o binding AI)
+      const semRota=resp.status===404||resp.status===501;
+      const e=new Error(semRota?'o Worker ainda não está com a transcrição ativada':(d.error||('Erro '+resp.status)));
+      e.status=semRota?501:resp.status;
+      throw e;
+    }
+    return String(d.text||'').trim();
+  }catch(err){
+    if(err&&err.name==='AbortError'){const e=new Error('o Worker demorou demais para responder');e.status=0;throw e;}
+    throw err;
+  }finally{clearTimeout(timer);}
 }
 async function _waTranscreverAudio(buf){
   let partes;
@@ -6852,7 +6867,7 @@ async function waAnalyze(){
   if(_waAudioPend){
     const b0=g('wa-btn');b0.disabled=true;
     waSetStatus('loading','Transcrevendo os áudios, só um instante…');
-    try{_audioInfo=await _waAudioPend;}catch{}
+    try{_audioInfo=await Promise.race([_waAudioPend,new Promise(r=>setTimeout(()=>r(_waAudioInfo),90000))]);}catch{}
     b0.disabled=false;
   }
   const text=(gv('wa-txt')||'').trim();
