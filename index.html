@@ -6393,6 +6393,7 @@ window.addEventListener('resize',(function(){
 /* ── WHATSAPP IMPORT ─────────────────────────── */
 function openWaImport(){
   sv2('wa-txt','');
+  _waAudioGen++;_waAudioPend=null;_waAudioInfo=null;
   const s=g('wa-status');s.className='wa-status hidden';s.textContent='';
   const btn=g('wa-btn');
   btn.disabled=false;
@@ -6458,6 +6459,18 @@ function waLoadFile(input){
         }
         _renderWaImgPrev();
         if(fn){fn.textContent='📎 '+txtFile.name+' (do ZIP)'+(added?' + '+added+' foto(s)':'')+(vcfN?' + '+vcfN+' contato(s)':'');fn.style.display='';}
+        // áudios do export: transcreve em segundo plano e troca "<anexado: arquivo.opus>" pelo texto falado
+        const audFiles=Object.values(zip.files).filter(f=>!f.dir&&_WA_AUDIO_EXT.test(f.name)).slice(0,_WA_AUDIO_MAX);
+        const audios=[];
+        for(const af of audFiles){
+          try{
+            const buf=await af.async('arraybuffer');
+            if(buf.byteLength>_WA_AUDIO_BYTES)continue;
+            audios.push({nome:af.name.split('/').pop(),buf});
+          }catch(err){}
+        }
+        _waAudioGen++;_waAudioInfo=null;_waAudioPend=null;
+        if(audios.length){const gen=_waAudioGen;_waAudioPend=_waTranscreverTodos(audios,gen).catch(()=>null);}
       }catch(err){
         if(fn){fn.textContent='Erro ao abrir o ZIP: '+err.message;fn.style.display='';}
       }
@@ -6512,6 +6525,7 @@ function _renderWaImgPrev(){
 
 function closeWaImport(){
   g('wa-ov').classList.add('hidden');
+  _waAudioGen++;_waAudioPend=null;
   _waImages=[];
   const pr=g('wa-imgs-prev');if(pr)pr.innerHTML='';
 }
@@ -6560,7 +6574,7 @@ function waParseCadastro(t){
   const email=get('e-?mail').replace(/\s+/g,'').toLowerCase();
   if(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))out.email=email;
 
-  let addr=get('endere[cç]o(?:\\s+completo)?(?:\\s*\\/\\s*cep)?|endere[cç]o\\s+e\\s+cep');
+  let addr=get('endere[cç]o(?:\\s+completo)?(?:\\s+com\\s+cep|\\s*\\/\\s*cep)?|endere[cç]o\\s+e\\s+cep');
   let cep=get('cep').replace(/\D/g,'');
   if(addr){
     const cepRe=/(\d{2}\.?\d{3}-?\d{3})/;
@@ -6580,24 +6594,267 @@ function waParseCadastro(t){
   if(cep.length===8)out.cep=cep;
   return out;
 }
-// Ficha manda nos campos exatos; a IA continua dona do resto (produto, pagamento, anotações...)
+/* ── LEITOR LOCAL DA FICHA: MODELO, PAGAMENTO, CERIMONIALISTA ──
+   O que a Bruna pede na ficha (Modelo escolhido, Forma de pagamento, Nome cerimonialista...) vem da
+   resposta da cliente, não do palpite da IA. A resposta mais recente vence qualquer sugestão feita
+   antes na conversa (ex.: "sugiro a mini cúpula"). */
+const _WA_PREFIXO=/^\[?\d{1,2}\/\d{1,2}\/\d{2,4}[,\s]+\d{1,2}:\d{2}(?::\d{2})?(?:\s?[AaPp][Mm])?\]?\s*(?:-\s*)?[^:\n]{1,60}:\s?/;
+const _waNorm=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+// Linhas da conversa sem o prefixo "[data, hora] Nome:"; ini=true marca onde começa cada mensagem
+function _waLinhas(t){
+  return String(t||'').split(/\r?\n/).map(l=>{
+    const s=l.replace(/^[\u200e\u200f\u202a-\u202e]+/,'');
+    const ini=_WA_PREFIXO.test(s);
+    return {txt:ini?s.replace(_WA_PREFIXO,''):s,ini};
+  });
+}
+// Último valor preenchido de um rótulo da ficha ("Rótulo: valor"); o mais recente é a resposta da cliente
+function _waUltimo(linhas,src){
+  const re=new RegExp('^[\\s>*_~•\\-]*(?:'+src+')[\\s*_~]*:[\\s*_~]*(.*?)[\\s*_~]*$','i');
+  let v='';
+  for(const l of linhas){const m=l.txt.match(re);if(m&&m[1].trim())v=m[1].trim();}
+  return v;
+}
+function _waProdutoDe(v){
+  let s=' '+_waNorm(v)+' ';
+  const achou=new Set();
+  if(/mini\s*(cupula|redoma)|(cupula|redoma)\s*mini/.test(s)){
+    achou.add('cupulaMini');
+    s=s.replace(/mini\s*(cupula|redoma)|(cupula|redoma)\s*mini/g,' ');
+  }
+  if(/cupula|redoma/.test(s))achou.add('cupulaM');
+  if(/\b25\s*[x×]\s*30\b/.test(s))achou.add('quadro25x30');
+  if(/\b32\s*[x×]\s*42\b/.test(s))achou.add('quadro32x42');
+  if(/\b(30|37)\s*[x×]\s*40\b/.test(s))achou.add('quadroMadeira37x40');
+  if(/\b40\s*[x×]\s*60\b/.test(s))achou.add('quadroMadeira40x60');
+  if(/\b50\s*[x×]\s*70\b/.test(s))achou.add('quadroMadeira50x70');
+  if(/sob\s*medida/.test(s))achou.add('quadroSobMedida');
+  if(achou.size===1)return [...achou][0];
+  if(achou.size>1)return 'multiplos';
+  return '';
+}
+// Última tabela "CÚPULA/QUADRO VALORES PARCELADO" enviada pela Bruna: { 6: '329,35', 12: '178,49', ... }
+function _waTabelaParcelas(linhas,tipo){
+  let ult=null;
+  for(let i=0;i<linhas.length;i++){
+    const t=_waNorm(linhas[i].txt);
+    if(!/valores?\s+parcelad/.test(t))continue;
+    const kind=/cupula|redoma/.test(t)?'cupula':/quadro/.test(t)?'quadro':'';
+    if(kind!==tipo)continue;
+    const tab={};
+    for(let j=i+1;j<linhas.length&&!linhas[j].ini;j++){
+      const m=linhas[j].txt.match(/(\d{1,2})\s*x\s*(?:de\s*)?(\d{1,3}(?:\.\d{3})*,\d{2})/i);
+      if(m)tab[+m[1]]=m[2];
+    }
+    if(Object.keys(tab).length)ult=tab;
+  }
+  return ult;
+}
+// "Forma de pagamento:" — ignora o bloco da Bruna que lista todas as opções; vale a última resposta única
+function _waPagamentoFicha(linhas){
+  let res=null;
+  for(let i=0;i<linhas.length;i++){
+    if(!/forma\s+de\s+pagamento/i.test(linhas[i].txt))continue;
+    let bloco=linhas[i].txt.replace(/^.*?forma\s+de\s+pagamento[\s*_~]*:?/i,'');
+    for(let j=i+1;j<linhas.length&&!linhas[j].ini&&j<i+5;j++){
+      if(/^[\s*_~]*[A-Za-zÀ-ú ]{2,30}[\s*_~]*:/.test(linhas[j].txt))break; // começou outro campo da ficha
+      bloco+='\n'+linhas[j].txt;
+    }
+    const b=_waNorm(bloco);
+    const ns=[...b.matchAll(/(?<![\d,.])(\d{1,2})\s*x\b/g)].map(m=>+m[1]);
+    const vista=/(pix\s*)?a\s*vista/.test(b);
+    if(ns.length>1||(vista&&ns.length))continue;
+    let r=null;
+    if(ns.length===1)r=/pix/.test(b)&&!/cartao/.test(b)?{formaPagamento:'pix3x'}:{formaPagamento:'cartao',cartaoNParcelas:ns[0]};
+    else if(vista)r={formaPagamento:'pixAVista'};
+    else if(/cartao/.test(b))r={formaPagamento:'cartao'};
+    if(r)res=r;
+  }
+  return res;
+}
+function _waTelBR(d){
+  d=String(d||'').replace(/\D/g,'');
+  if(d.length>=12&&d.startsWith('55'))d=d.slice(2);
+  if(d.length===11)return '('+d.slice(0,2)+') '+d.slice(2,7)+'-'+d.slice(7);
+  if(d.length===10)return '('+d.slice(0,2)+') '+d.slice(2,6)+'-'+d.slice(6);
+  return '';
+}
+function waParseFicha(t){
+  const out={};
+  if(!t)return out;
+  const linhas=_waLinhas(t);
+
+  const modelo=_waUltimo(linhas,'modelo(?:\\s+escolhido)?');
+  const prod=_waProdutoDe(modelo);
+  if(prod)out.produto=prod;
+
+  const pg=_waPagamentoFicha(linhas);
+  if(pg)Object.assign(out,pg);
+  // valor da parcela e total saem da tabela que a Bruna mandou: é o que a cliente aceitou pagar
+  if(out.formaPagamento==='cartao'&&out.cartaoNParcelas&&(prod==='cupulaM'||/^quadro/.test(prod||''))){
+    const tab=_waTabelaParcelas(linhas,prod==='cupulaM'?'cupula':'quadro');
+    const vp=tab&&tab[out.cartaoNParcelas];
+    if(vp){
+      out.cartaoValorParcela=vp;
+      const cents=Math.round(parseFloat(vp.replace(/\./g,'').replace(',','.'))*100)*out.cartaoNParcelas;
+      out.valorTotal=(cents/100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+    }
+  }
+
+  const cNome=_waUltimo(linhas,'nome\\s+(?:d[ao]\\s+)?cerimonialista');
+  if(cNome)out.cerimonialista=cNome;
+  let cTel=_waTelBR(_waUltimo(linhas,'telefone\\s+(?:d[ao]\\s+)?cerimonialista'));
+  if(!cTel&&cNome){
+    // a cliente mandou o contato em vez de digitar o número: só vale se houver um único contato compartilhado
+    const tels=[];
+    String(t).split(/\r?\n/).forEach(l=>{const m=l.match(/\[Contato compartilhado\].*?Telefone:\s*(.+)$/i);if(m)tels.push(m[1]);});
+    if(tels.length===1)cTel=_waTelBR(tels[0]);
+  }
+  if(cTel)out.cerimonialTel=cTel;
+  return out;
+}
+// Ficha manda nos campos exatos; a IA continua dona do resto (observações, flores, retirada...)
 function waMergeCadastro(ai,loc){
   const p={...(ai||{})};
-  ['nome','dataNascimento','cpf','rg','cep','telefone','email'].forEach(k=>{if(loc[k])p[k]=loc[k];});
+  // a IA contou o valor pra outra peça: melhor deixar o total vazio do que errado
+  if(loc.produto&&p.produto&&p.produto!==loc.produto&&!loc.valorTotal)p.valorTotal='';
+  ['nome','dataNascimento','cpf','rg','cep','telefone','email',
+   'produto','formaPagamento','cartaoNParcelas','cartaoValorParcela','valorTotal','cerimonialista','cerimonialTel'
+  ].forEach(k=>{if(loc[k])p[k]=loc[k];});
   if(!p.endereco&&loc.endereco)p.endereco=loc.endereco;
   return p;
 }
+// Voucher só existe se a conversa (ou a imagem) mostrar voucher/cupom/10%: ter cerimonialista não é voucher
+function _waTemVoucher(texto,evidencia){
+  const re=/voucher|cupom|cupon|\b10\s*%/i;
+  return re.test(texto||'')||re.test(evidencia||'');
+}
 
-// Instruções extras mandadas junto com a conversa: voucher e contato dos parceiros (cerimonialista,
-// decorador). Vão no texto pra IA do Worker já ler isso sem precisar mexer no Worker.
+// Instruções extras mandadas junto com a conversa: regras de preenchimento, voucher e contato dos parceiros.
+// Vão no texto pra IA do Worker já ler isso sem precisar mexer no Worker.
 const WA_EXTRA_PARCEIROS=`
---- INSTRUÇÕES EXTRAS (obrigatórias) ---
-Além dos campos acima, inclua no JSON: "voucher" ("cerimonialista", "decorador" ou ""), "decoradorNome" (string) e "decoradorTel" (string).
-- Procure em TODO o texto e em TODAS as imagens: voucher, cupom, "10% de desconto", arte de voucher de parceiro, indicação de cerimonialista ou decorador(a)/floricultura. Se a noiva veio por voucher/indicação de cerimonialista, "voucher"="cerimonialista"; se de decorador(a), "voucher"="decorador". Se não houver nada disso, "voucher"="".
+--- INSTRUÇÕES EXTRAS (obrigatórias, valem mais que qualquer instrução acima) ---
+REGRAS DE PREENCHIMENTO
+- Quando a artesã pede os dados numa ficha ("Nome completo:", "Modelo escolhido:", "Forma de pagamento:"...) e a cliente responde, as respostas da ficha são a verdade. A resposta mais recente da cliente vale mais que qualquer sugestão, simulação ou ideia dita antes na conversa (ex.: "sugiro a mini cúpula" não vale se o modelo escolhido na ficha é outro).
+- "produto", "formaPagamento" e "valorTotal": só o que a cliente confirmou. O que foi apenas sugerido, cogitado ou simulado não entra; sem confirmação, null.
+- "produtoObs": só o que ficou definido para a peça: modelo final, flores que a cliente de fato enviou (ex.: "só as rosas brancas"), adereços escolhidos e reposição de flores. Nada do que foi cogitado e descartado.
+- "anotacoes": tudo o que foi conversado e não tem campo próprio: sugestões feitas (e se a cliente aceitou), dúvidas, estado das flores, envio e prazos, valores simulados, combinados que aparecem nos áudios transcritos. Tópicos curtos com a data (dd/mm). Máximo 700 caracteres, ignore o limite de 2-3 frases.
+VOUCHER E PARCEIROS
+Além dos campos acima, inclua no JSON: "voucher" ("cerimonialista", "decorador" ou ""), "vouchEvidencia" (string), "decoradorNome" (string) e "decoradorTel" (string).
+- "voucher": só quando aparecer na conversa ou nas imagens um voucher, cupom ou "10% de desconto" de parceiro. A cliente ter cerimonialista ou decorador(a) no casamento NÃO é voucher. Sem voucher/cupom/desconto citado, "voucher"="". Quando preencher, copie em "vouchEvidencia" o trecho exato (ou a descrição da imagem) que mostra o voucher; sem trecho, "voucher"="" e "vouchEvidencia"="".
 - Contatos compartilhados no WhatsApp (cartão de contato, linhas "Contato compartilhado", ".vcf", "BEGIN:VCARD", "FN:", "TEL:") e imagens que mostrem nome e telefone do parceiro: leia o NOME e o TELEFONE e preencha "cerimonialista"/"cerimonialTel" (cerimonialista) ou "decoradorNome"/"decoradorTel" (decorador). Telefone no formato "(00) 00000-0000". Nunca confunda o telefone do parceiro com o da noiva.
 - Se só o nome aparecer e o telefone não estiver visível, preencha só o nome e deixe o telefone "". Nunca invente telefone.
 ---`;
+/* ── ÁUDIOS DA CONVERSA ──
+   O export "com mídia" do WhatsApp traz os áudios (.opus). Cada um é convertido aqui no navegador pra WAV
+   mono 16 kHz e transcrito pelo Worker (rota /transcribe, Whisper do Cloudflare). O texto volta pra
+   dentro da própria conversa, no lugar de "<anexado: arquivo.opus>", pra IA ler junto com o resto. */
+const _WA_AUDIO_EXT=/\.(opus|ogg|oga|m4a|mp3|wav|aac|amr)$/i;
+const _WA_AUDIO_MAX=80;                 // máximo de áudios por conversa
+const _WA_AUDIO_BYTES=3*1024*1024;      // áudio acima disso é ignorado
+let _waAudioPend=null;                  // promessa da transcrição em andamento
+let _waAudioGen=0;                      // muda ao fechar o modal, pra uma transcrição antiga não escrever no formulário novo
+let _waAudioInfo=null;                  // {total, ok, falhou, motivo}
+
+// Decodifica o áudio e devolve trechos de até 90 s em WAV 16 kHz mono (mesmo áudio longo cabe no Worker)
+async function _waAudioParaWav(buf){
+  const AC=window.AudioContext||window.webkitAudioContext;
+  const OAC=window.OfflineAudioContext||window.webkitOfflineAudioContext;
+  if(!AC||!OAC)throw new Error('navegador sem suporte a áudio');
+  const ctx=new AC();
+  let dec;
+  try{dec=await new Promise((ok,err)=>{const p=ctx.decodeAudioData(buf.slice(0),ok,err);if(p&&p.catch)p.catch(err);});}
+  finally{if(ctx.close)ctx.close();}
+  const sr=16000;
+  const off=new OAC(1,Math.max(1,Math.ceil(dec.duration*sr)),sr);
+  const src=off.createBufferSource();src.buffer=dec;src.connect(off.destination);src.start();
+  const pcm=(await off.startRendering()).getChannelData(0);
+  const PASSO=90*sr,partes=[];
+  for(let ini=0;ini<pcm.length;ini+=PASSO){
+    const seg=pcm.subarray(ini,Math.min(pcm.length,ini+PASSO));
+    const ab=new ArrayBuffer(44+seg.length*2),v=new DataView(ab);
+    const w=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i));};
+    w(0,'RIFF');v.setUint32(4,36+seg.length*2,true);w(8,'WAVE');w(12,'fmt ');v.setUint32(16,16,true);
+    v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);
+    v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,seg.length*2,true);
+    for(let i=0;i<seg.length;i++){const x=Math.max(-1,Math.min(1,seg[i]));v.setInt16(44+i*2,x<0?x*0x8000:x*0x7fff,true);}
+    partes.push(ab);
+  }
+  return partes;
+}
+function _waB64(ab){
+  const u=new Uint8Array(ab);let s='';
+  for(let i=0;i<u.length;i+=0x8000)s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));
+  return btoa(s);
+}
+async function _waTranscreverParte(b64){
+  const resp=await fetch('https://florelle.brunadonaa.workers.dev/transcribe',{
+    method:'POST',
+    headers:_wkHeaders({'Content-Type':'application/json'}),
+    body:JSON.stringify({audio:b64})
+  });
+  let d={};try{d=await resp.json();}catch{}
+  if(!resp.ok||d.error){const e=new Error(d.error||('Erro '+resp.status));e.status=resp.status;throw e;}
+  return String(d.text||'').trim();
+}
+async function _waTranscreverAudio(buf){
+  let partes;
+  try{partes=(await _waAudioParaWav(buf)).map(_waB64);}
+  catch{ // este navegador não decodifica .opus: manda o arquivo original e deixa o Worker tentar
+    partes=[_waB64(buf)];
+  }
+  const textos=[];
+  for(const p of partes)textos.push(await _waTranscreverParte(p));
+  return textos.join(' ').trim();
+}
+// audios: [{nome, buf}] — troca cada "<anexado: nome>" da conversa pela transcrição
+async function _waTranscreverTodos(audios,gen){
+  const info={total:audios.length,ok:0,falhou:0,motivo:''};
+  _waAudioInfo=info;
+  const fn=g('wa-file-name');
+  const prog=()=>{if(fn&&gen===_waAudioGen)fn.textContent=fn.textContent.replace(/ · 🎙.*$/,'')+' · 🎙 áudios '+(info.ok+info.falhou)+'/'+info.total;};
+  prog();
+  let prox=0;
+  const worker=async()=>{
+    while(prox<audios.length&&gen===_waAudioGen&&!info.semConfig){
+      const a=audios[prox++];
+      let rep;
+      try{
+        const t=await _waTranscreverAudio(a.buf);
+        info.ok++;
+        rep=t?'[áudio: '+t.replace(/\s+/g,' ')+']':'[áudio sem fala reconhecida]';
+      }catch(e){
+        info.falhou++;
+        if(e.status===501)info.semConfig=true;
+        if(!info.motivo)info.motivo=e.message;
+        rep=null;
+      }
+      if(rep&&gen===_waAudioGen){
+        const ta=g('wa-txt');
+        if(ta){
+          const tag='<anexado: '+a.nome+'>';
+          if(ta.value.includes(tag))ta.value=ta.value.split(tag).join(rep);
+        }
+      }
+      prog();
+    }
+  };
+  await Promise.all([worker(),worker(),worker()]);
+  if(info.semConfig)info.falhou=info.total-info.ok;
+  if(fn&&gen===_waAudioGen){
+    fn.textContent=fn.textContent.replace(/ · 🎙.*$/,'')+' · 🎙 '+info.ok+' de '+info.total+' áudios transcritos'+(info.falhou?' ('+info.falhou+' não lidos)':'');
+  }
+  return info;
+}
 async function waAnalyze(){
+  // se os áudios ainda estão sendo transcritos, espera terminar antes de analisar
+  let _audioInfo=_waAudioInfo;
+  if(_waAudioPend){
+    const b0=g('wa-btn');b0.disabled=true;
+    waSetStatus('loading','Transcrevendo os áudios, só um instante…');
+    try{_audioInfo=await _waAudioPend;}catch{}
+    b0.disabled=false;
+  }
   const text=(gv('wa-txt')||'').trim();
 
   if(text.length<10&&!_waImages.length){g('wa-txt').focus();waSetStatus('err','Cole o texto da conversa ou adicione imagens antes de analisar.');return;}
@@ -6612,7 +6869,7 @@ async function waAnalyze(){
     const body={};
     body.text=(text?text+'\n':'')+WA_EXTRA_PARCEIROS;
     if(_waImages.length)body.images=_waImages.map(({mediaType,data})=>({mediaType,data}));
-    const _local=waParseCadastro(text);
+    const _local={...waParseCadastro(text),...waParseFicha(text)};
     let parsed,_aiFalhou='';
     try{
     const resp=await fetch('https://florelle.brunadonaa.workers.dev/analyze-wa',{
@@ -6643,6 +6900,7 @@ async function waAnalyze(){
       parsed={};_aiFalhou=aiErr.message;
     }
     parsed=waMergeCadastro(parsed,_local);
+    if(parsed.voucher&&!_waTemVoucher(text,parsed.vouchEvidencia))parsed.voucher='';
 
     const _capturedWaImages=_waImages.slice(); // guarda antes do closeWaImport() limpar
     closeWaImport();
@@ -6676,6 +6934,8 @@ async function waAnalyze(){
       ov('produto',        parsed.produto);
       ov('produtoObs',     parsed.produtoObs);
       ov('formaPagamento', parsed.formaPagamento);
+      ov('cartaoNParcelas',   parsed.cartaoNParcelas);
+      ov('cartaoValorParcela',parsed.cartaoValorParcela);
       ov('valorTotal',     parsed.valorTotal);
       ov('retiradaBuque',  parsed.retiradaBuque);
       ov('autorizaReposicao', parsed.autorizaReposicao);
@@ -6711,6 +6971,8 @@ async function waAnalyze(){
         produto:        parsed.produto||'',
         produtoObs:     parsed.produtoObs||'',
         formaPagamento: parsed.formaPagamento||'',
+        cartaoNParcelas:   parsed.cartaoNParcelas||null,
+        cartaoValorParcela:parsed.cartaoValorParcela||'',
         valorTotal:     parsed.valorTotal||'',
         retiradaBuque:  parsed.retiradaBuque||'',
         autorizaReposicao: parsed.autorizaReposicao||'',
@@ -6731,6 +6993,7 @@ async function waAnalyze(){
       _voucherChg();
       _showCalToast('Voucher de '+VOUCHERS[gv('m-voucher')].label.toLowerCase()+' lido: '+VOUCHERS[gv('m-voucher')].pct+'% aplicado. Confira o valor total.');
     }
+    if(_audioInfo&&_audioInfo.falhou)_showCalToast('⚠ '+_audioInfo.falhou+' de '+_audioInfo.total+' áudio(s) não foram lidos'+(_audioInfo.motivo?' ('+_audioInfo.motivo+')':'')+'. Confira o que foi combinado por áudio.');
     if(_aiFalhou)_showCalToast('IA indisponível agora: preenchi só com os dados da ficha ('+_aiFalhou+')');
     cepChg(); // a IA chuta a cidade a partir do CEP — a cidade certa vem do CEP
     // Só sobe as imagens pro Drive depois que a noiva for salva (saveModal chama isso) — antes disso

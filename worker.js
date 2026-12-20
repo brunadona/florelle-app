@@ -237,6 +237,25 @@ Retorne apenas o JSON.`;
       return json({ raw });
     }
 
+    // POST /transcribe  →  transcreve um áudio do WhatsApp (Whisper do Cloudflare Workers AI)
+    // Precisa do binding "AI" (Settings → Bindings → Add → Workers AI, nome da variável: AI).
+    if (request.method === 'POST' && url.pathname === '/transcribe') {
+      if (!checkAppSecret(request, env)) return json({ error: 'Não autorizado' }, 401);
+      if (!env.AI) return json({ error: 'Transcrição não configurada: falta o binding AI no Worker' }, 501);
+
+      let body;
+      try { body = await request.json(); } catch { return json({ error: 'JSON inválido' }, 400); }
+      if (!body.audio || typeof body.audio !== 'string') return json({ error: 'Envie o áudio em base64' }, 400);
+      if (body.audio.length > 6 * 1024 * 1024) return json({ error: 'Áudio muito grande' }, 413);
+
+      try {
+        const r = await env.AI.run('@cf/openai/whisper-large-v3-turbo', { audio: body.audio, language: 'pt' });
+        return json({ text: String((r && r.text) || '').trim() });
+      } catch (e) {
+        return json({ error: 'Falha ao transcrever: ' + ((e && e.message) || e) }, 502);
+      }
+    }
+
     // GET /data  →  lê dados do app (sync entre dispositivos)
     // Formato armazenado: { data: [...], version: "<timestamp>" }. Compatível com o
     // formato antigo (array puro) que já estava salvo no KV antes dessa mudança.
