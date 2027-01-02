@@ -1136,7 +1136,7 @@ body{display:flex;flex-direction:column;overflow:hidden}
       <div class="frow" style="margin-top:12px">
         <div class="fg">
           <label class="fl">Data de entrega prevista</label>
-          <input id="m-entrega-prev" type="date" class="fi" readonly style="background:var(--ccol);color:var(--txm);cursor:default" title="Calculado automaticamente: data do buquê + 60 dias">
+          <input id="m-entrega-prev" type="date" class="fi" readonly style="background:var(--ccol);color:var(--txm);cursor:default" title="Calculado automaticamente: data do buquê + 90 dias">
         </div>
         <div class="fg">
           <label class="fl">Data de entrega real</label>
@@ -1738,6 +1738,8 @@ function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2
 function today(){const d=new Date();return`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
 function fmt(s){if(!s)return'';const[y,m,d]=s.split('-');return`${d}/${m}/${y}`;}
 function _isoDate(ms){const d=new Date(ms);return`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
+// Prazo máximo de entrega (dias após o buquê chegar) — tem que bater com a cláusula 3 do contrato
+const PRAZO_ENTREGA_DIAS=90;
 function addDays(s,n){if(!s)return'';const d=new Date(s+'T00:00:00');d.setDate(d.getDate()+n);return`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
 
 function daysTo(s){if(!s)return null;const t=new Date();t.setHours(0,0,0,0);return Math.round((new Date(s+'T00:00:00')-t)/86400000);}
@@ -2545,7 +2547,7 @@ function syncAutoRems(){
     add('Pedir embalagem',      addDays(dataBuque,3));
     add('Retirar da sílica',    addDays(dataBuque,32));
     add('Iniciar montagem',     addDays(dataBuque,47));
-    add('Entrega',              addDays(dataBuque,60));
+    add('Entrega',              addDays(dataBuque,PRAZO_ENTREGA_DIAS));
   }
   if(dataCas)   add('Data do casamento', dataCas);
 
@@ -2709,7 +2711,7 @@ async function saveModal(){
     _ar('Pedir embalagem',      addDays(rec.dataBuque,3));
     _ar('Retirar da sílica',    addDays(rec.dataBuque,32));
     _ar('Iniciar montagem',     addDays(rec.dataBuque,47));
-    _ar('Entrega',              addDays(rec.dataBuque,60));
+    _ar('Entrega',              addDays(rec.dataBuque,PRAZO_ENTREGA_DIAS));
   }
   if(rec.dataCasamento)_ar('Data do casamento',rec.dataCasamento);
   if(rec.reserva&&rec.reserva.ativa&&!rec.reserva.paga&&rec.reserva.data)
@@ -4016,7 +4018,7 @@ function buqueDisp(v){
     g('buq-ret').textContent=fmt(addDays(v,32));
     g('buq-mont').textContent=fmt(addDays(v,47));
     box.classList.remove('hidden');
-    if(prevEl)prevEl.value=addDays(v,60);
+    if(prevEl)prevEl.value=addDays(v,PRAZO_ENTREGA_DIAS);
   }else{
     box.classList.add('hidden');
     if(prevEl)prevEl.value='';
@@ -4364,7 +4366,7 @@ function buildCalEvents(rec){
     evs.push({title:'Pedir embalagem — '+nome,     date:addDays(rec.dataBuque,3)});
     evs.push({title:'Retirar da sílica — '+nome,   date:addDays(rec.dataBuque,32)});
     evs.push({title:'Iniciar montagem — '+nome,    date:addDays(rec.dataBuque,47)});
-    evs.push({title:'Entrega — '+nome,             date:addDays(rec.dataBuque,60)});
+    evs.push({title:'Entrega — '+nome,             date:addDays(rec.dataBuque,PRAZO_ENTREGA_DIAS)});
   }
   if(rec.dataCasamento){
     evs.push({title:'Data do casamento — '+nome,   date:rec.dataCasamento});
